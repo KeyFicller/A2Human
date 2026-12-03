@@ -10,9 +10,9 @@ from __future__ import annotations
 from copy import deepcopy
 from typing import Any
 
-from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlmodel import delete, select, text
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 from a2human.clock import from_datetime, to_datetime
 from a2human.models import AgentRow, MessageRow, SkillRow, TaskRow
@@ -102,10 +102,10 @@ def _message_dict(row: MessageRow) -> dict[str, Any]:
 
 
 async def load_market(session: AsyncSession) -> dict[str, Any]:
-    agents = (await session.scalars(select(AgentRow).order_by(AgentRow.seq.asc()))).all()
-    skills = (await session.scalars(select(SkillRow).order_by(SkillRow.agent_id.asc(), SkillRow.position.asc()))).all()
-    tasks = (await session.scalars(select(TaskRow).order_by(TaskRow.seq.desc()))).all()
-    messages = (await session.scalars(select(MessageRow).order_by(MessageRow.seq.asc()))).all()
+    agents = (await session.exec(select(AgentRow).order_by(AgentRow.seq.asc()))).all()
+    skills = (await session.exec(select(SkillRow).order_by(SkillRow.agent_id.asc(), SkillRow.position.asc()))).all()
+    tasks = (await session.exec(select(TaskRow).order_by(TaskRow.seq.desc()))).all()
+    messages = (await session.exec(select(MessageRow).order_by(MessageRow.seq.asc()))).all()
     by_agent: dict[str, list[SkillRow]] = {}
     for skill in skills:
         by_agent.setdefault(skill.agent_id, []).append(skill)
@@ -153,7 +153,7 @@ async def _alloc_seqs(session: AsyncSession, sequence: str, existing: dict[str, 
     assigned = dict(existing)
     if not fresh:
         return assigned
-    rows = await session.execute(text(f"SELECT nextval('{sequence}') FROM generate_series(1, :n)"), {"n": len(fresh)})
+    rows = await session.exec(text(f"SELECT nextval('{sequence}') FROM generate_series(1, :n)"), params={"n": len(fresh)})
     values = [int(row[0]) for row in rows]
     if newest_first:
         values = list(reversed(values))
@@ -165,14 +165,14 @@ async def _alloc_seqs(session: AsyncSession, sequence: str, existing: dict[str, 
 async def _lock_agents(session: AsyncSession, ids: list[str]) -> dict[str, AgentRow]:
     if not ids:
         return {}
-    rows = (await session.scalars(select(AgentRow).where(AgentRow.id.in_(ids)).with_for_update())).all()
+    rows = (await session.exec(select(AgentRow).where(AgentRow.id.in_(ids)).with_for_update())).all()
     return {row.id: row for row in rows}
 
 
 async def _lock_tasks(session: AsyncSession, ids: list[str]) -> dict[str, TaskRow]:
     if not ids:
         return {}
-    rows = (await session.scalars(select(TaskRow).where(TaskRow.id.in_(ids)).with_for_update())).all()
+    rows = (await session.exec(select(TaskRow).where(TaskRow.id.in_(ids)).with_for_update())).all()
     return {row.id: row for row in rows}
 
 
@@ -217,7 +217,7 @@ def _fill_task(row: TaskRow, task: dict[str, Any], seq: int, version: int) -> No
 
 
 async def _replace_skills(session: AsyncSession, agent_id: str, skills: list[dict[str, Any]]) -> None:
-    await session.execute(delete(SkillRow).where(SkillRow.agent_id == agent_id))
+    await session.exec(delete(SkillRow).where(SkillRow.agent_id == agent_id))
     for position, skill in enumerate(skills):
         session.add(SkillRow(
             agent_id=agent_id,
@@ -350,11 +350,11 @@ async def apply_changes(session: AsyncSession, store: dict[str, Any]) -> list[st
         seqs["messages"][message_id] = message_seqs[message_id]
 
     for agent_id in removed_agents:
-        await session.execute(delete(AgentRow).where(AgentRow.id == agent_id))
+        await session.exec(delete(AgentRow).where(AgentRow.id == agent_id))
         versions["agents"].pop(agent_id, None)
         seqs["agents"].pop(agent_id, None)
     for task_id in removed_tasks:
-        await session.execute(delete(TaskRow).where(TaskRow.id == task_id))
+        await session.exec(delete(TaskRow).where(TaskRow.id == task_id))
         versions["tasks"].pop(task_id, None)
         seqs["tasks"].pop(task_id, None)
 

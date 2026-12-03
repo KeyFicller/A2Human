@@ -10,7 +10,8 @@ import asyncio
 import os
 from typing import Any
 
-from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
+from sqlmodel.ext.asyncio.session import AsyncSession
 
 _engines: dict[int, AsyncEngine] = {}
 _makers: dict[int, async_sessionmaker[AsyncSession]] = {}
@@ -20,14 +21,18 @@ _redis: dict[int, Any] = {}
 def database_url() -> str:
     url = os.environ.get("DATABASE_URL", "").strip()
     if not url:
-        raise RuntimeError("DATABASE_URL is not set. The market stores tasks in Postgres.")
+        raise RuntimeError(
+            "DATABASE_URL is not set. The market stores tasks in Postgres."
+        )
     return url
 
 
 def redis_url() -> str:
     url = os.environ.get("REDIS_URL", "").strip()
     if not url:
-        raise RuntimeError("REDIS_URL is not set. Workers share wakeups and card cache through Redis.")
+        raise RuntimeError(
+            "REDIS_URL is not set. Workers share wakeups and card cache through Redis."
+        )
     return url
 
 
@@ -45,7 +50,7 @@ def session_maker() -> async_sessionmaker[AsyncSession]:
             max_overflow=int(os.environ.get("A2HUMAN_POOL_OVERFLOW", "5")),
             pool_pre_ping=True,
         )
-        maker = async_sessionmaker(engine, expire_on_commit=False)
+        maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
         _engines[loop_id] = engine
         _makers[loop_id] = maker
     return maker

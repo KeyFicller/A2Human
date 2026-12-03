@@ -113,7 +113,7 @@ def pytest_sessionfinish(session, exitstatus) -> None:
 
 
 async def _truncate() -> None:
-    from sqlalchemy import text
+    from sqlmodel import text
 
     from a2human.bus import flush_redis
     from a2human.db import session_maker
@@ -121,7 +121,7 @@ async def _truncate() -> None:
     maker = session_maker()
     async with maker() as session:
         async with session.begin():
-            await session.execute(text("TRUNCATE messages, skills, tasks, agents RESTART IDENTITY CASCADE"))
+            await session.exec(text("TRUNCATE messages, skills, tasks, agents RESTART IDENTITY CASCADE"))
     await flush_redis()
 
 

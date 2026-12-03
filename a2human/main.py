@@ -13,7 +13,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
-from sqlalchemy import text
+from sqlmodel import text
 
 from a2human.a2a import dispatch_a2a, rpc_error
 from a2human.bus import allow, cached_card, ping, store_card
@@ -138,7 +138,7 @@ async def ready() -> Response:
     try:
         maker = session_maker()
         async with maker() as session:
-            await session.execute(text("SELECT 1"))
+            await session.exec(text("SELECT 1"))
         postgres = True
     except Exception:
         postgres = False
