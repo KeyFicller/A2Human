@@ -23,13 +23,13 @@ import re
 import uuid
 from typing import Any, Callable
 
-from a2human.a2a import dispatch_a2a, project_task
-from a2human.clock import now_ms, parse_ms
-from a2human.copy import wire
-from a2human.format import record_line
-from a2human.jsonutil import dumps, loads
-from a2human.schema_fields import enum_values
-from a2human.rules import SCORE_WAIT_MS, artifact_reference, expire_scores, on_duty, work_record
+from a2human.protocols.a2a import dispatch_a2a, project_task
+from a2human.utils.clock import now_ms, parse_ms
+from a2human.i18n.copy import wire
+from a2human.i18n.format import record_line
+from a2human.utils.jsonutil import dumps, loads
+from a2human.domain.schema_fields import enum_values
+from a2human.domain.rules import SCORE_WAIT_MS, artifact_reference, expire_scores, on_duty, work_record
 
 PROTOCOL_VERSIONS = {"2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"}
 TASKS_PROTOCOL = "2025-11-25"
@@ -526,7 +526,7 @@ async def _pause(io: McpIo, ms: float, task_id: str | None = None) -> None:
         return
     # Another worker may finish the human's task. Redis wakes this wait; Postgres is re-read after.
     if task_id:
-        from a2human.bus import wait_for_task
+        from a2human.persistence.bus import wait_for_task
 
         await wait_for_task(task_id, ms)
         return

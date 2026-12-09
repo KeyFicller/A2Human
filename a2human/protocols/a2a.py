@@ -9,12 +9,12 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from a2human.copy import wire
-from a2human.dispatch import route_dispatch
-from a2human.audio import read_audio
-from a2human.images import read_image
-from a2human.jsonutil import dumps, loads
-from a2human.rules import (
+from a2human.i18n.copy import wire
+from a2human.domain.dispatch import route_dispatch
+from a2human.domain.audio import read_audio
+from a2human.domain.images import read_image
+from a2human.utils.jsonutil import dumps, loads
+from a2human.domain.rules import (
     DomainError,
     artifact_reference,
     cancel_commanded_task,

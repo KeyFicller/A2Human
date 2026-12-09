@@ -8,8 +8,8 @@ from __future__ import annotations
 import random
 from typing import Any, Callable
 
-from a2human.copy import wire
-from a2human.rules import OPEN_STATUSES, fail
+from a2human.i18n.copy import wire
+from a2human.domain.rules import OPEN_STATUSES, fail
 
 
 def default_choose(items: list[dict[str, Any]]) -> dict[str, Any]:

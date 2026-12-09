@@ -14,8 +14,8 @@ from sqlalchemy.exc import IntegrityError
 from sqlmodel import delete, select, text
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from a2human.clock import from_datetime, to_datetime
-from a2human.models import AgentRow, MessageRow, SkillRow, TaskRow
+from a2human.utils.clock import from_datetime, to_datetime
+from a2human.persistence.models import AgentRow, MessageRow, SkillRow, TaskRow
 
 PRIVATE = {"_flush", "_loaded", "_versions", "_seq", "_hash", "_skip_save", "_write"}
 

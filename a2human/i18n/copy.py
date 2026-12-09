@@ -24,7 +24,7 @@ def locales_dir() -> Path:
         return Path(override)
     candidates = [
         Path.cwd() / "src" / "locales",
-        Path(__file__).resolve().parents[1] / "src" / "locales",
+        Path(__file__).resolve().parents[2] / "src" / "locales",
     ]
     for path in candidates:
         if (path / "wire.zh.json").is_file():

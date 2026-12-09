@@ -12,14 +12,14 @@ import unicodedata
 import uuid
 from typing import Any
 
-from a2human.clock import now_iso, now_ms, parse_ms
-from a2human.copy import phrase, wire
-from a2human.hooks import remember
-from a2human.skill_catalog import reserved_custom_name
-from a2human.audio import read_audio
-from a2human.images import read_image
-from a2human.jsonutil import dumps, loads
-from a2human.schema_fields import canonical_output
+from a2human.utils.clock import now_iso, now_ms, parse_ms
+from a2human.i18n.copy import phrase, wire
+from a2human.domain.hooks import remember
+from a2human.domain.skill_catalog import reserved_custom_name
+from a2human.domain.audio import read_audio
+from a2human.domain.images import read_image
+from a2human.utils.jsonutil import dumps, loads
+from a2human.domain.schema_fields import canonical_output
 
 CALLER_ID = "agent_a2a"
 COMMAND_TEXT_MAX = 4000

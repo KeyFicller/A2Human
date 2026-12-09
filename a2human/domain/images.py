@@ -10,7 +10,7 @@ import base64
 import re
 from typing import Any
 
-from a2human.copy import wire
+from a2human.i18n.copy import wire
 
 IMAGE_TYPES = ("image/png", "image/jpeg", "image/webp", "image/gif")
 RAW_MAX = 1_500_000

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from a2human.copy import wire
-from a2human.rules import on_duty, work_record
-from a2human.schema_fields import contract_modes
+from a2human.i18n.copy import wire
+from a2human.domain.rules import on_duty, work_record
+from a2human.domain.schema_fields import contract_modes
 
 
 def _written_skill(skill: dict[str, Any]) -> str:

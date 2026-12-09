@@ -2,11 +2,11 @@ import json
 
 import pytest
 
-from a2human.a2a import dispatch_a2a
-from a2human.card import dispatcher_card, to_agent_card
-from a2human.clock import now_iso, parse_ms
-from a2human.format import record_line
-from a2human.rules import (
+from a2human.protocols.a2a import dispatch_a2a
+from a2human.protocols.card import dispatcher_card, to_agent_card
+from a2human.utils.clock import now_iso, parse_ms
+from a2human.i18n.format import record_line
+from a2human.domain.rules import (
     SCORE_WAIT_MS,
     DomainError,
     create_seed,

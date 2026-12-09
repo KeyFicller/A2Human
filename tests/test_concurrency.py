@@ -2,10 +2,10 @@
 
 import asyncio
 
-from a2human.a2a import dispatch_a2a
-from a2human.clock import now_iso
-from a2human.rules import claim_task, publish_agent, set_availability, submit_artifact
-from a2human.store import read_store, update_store
+from a2human.protocols.a2a import dispatch_a2a
+from a2human.utils.clock import now_iso
+from a2human.domain.rules import claim_task, publish_agent, set_availability, submit_artifact
+from a2human.persistence.store import read_store, update_store
 
 counting = {"name": "count", "description": "Count what is actually there."}
 

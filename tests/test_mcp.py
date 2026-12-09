@@ -2,9 +2,9 @@ import re
 
 import pytest
 
-from a2human.clock import now_iso, now_ms
-from a2human.mcp import MCP_TASK_POLL_MS, MCP_TASK_TTL_MS, McpIo, TASKS_EXTENSION, duty_step, handle_mcp, list_duty_tools
-from a2human.rules import create_seed, decide_task, publish_agent, set_availability, set_progress, submit_artifact
+from a2human.utils.clock import now_iso, now_ms
+from a2human.protocols.mcp import MCP_TASK_POLL_MS, MCP_TASK_TTL_MS, McpIo, TASKS_EXTENSION, duty_step, handle_mcp, list_duty_tools
+from a2human.domain.rules import create_seed, decide_task, publish_agent, set_availability, set_progress, submit_artifact
 
 counting = {
     "name": "计数",

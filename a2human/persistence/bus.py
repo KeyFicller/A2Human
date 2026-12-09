@@ -12,7 +12,7 @@ import asyncio
 import os
 import time
 
-from a2human.db import redis_client
+from a2human.persistence.db import redis_client
 
 
 async def notify(task_ids: list[str], changed: bool) -> None:

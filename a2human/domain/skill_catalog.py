@@ -13,7 +13,7 @@ import re
 from functools import lru_cache
 from typing import Any
 
-from a2human.copy import locales_dir
+from a2human.i18n.copy import locales_dir
 
 _TOOL_ID = re.compile(r"^[a-z][a-z0-9_]{0,23}$")
 

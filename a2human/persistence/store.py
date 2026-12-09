@@ -9,9 +9,9 @@ from __future__ import annotations
 
 from typing import Any, Callable, TypeVar
 
-from a2human.bus import notify
-from a2human.db import session_maker
-from a2human.repository import Conflict, apply_changes, load_market, public_copy
+from a2human.persistence.bus import notify
+from a2human.persistence.db import session_maker
+from a2human.persistence.repository import Conflict, apply_changes, load_market, public_copy
 
 T = TypeVar("T")
 

@@ -7,11 +7,11 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from a2human.a2a import dispatch_a2a
+from a2human.protocols.a2a import dispatch_a2a
 from a2human.main import app
-from a2human.rules import DomainError, create_seed, publish_agent, receive_command, set_availability, submit_artifact
-from a2human.schema_fields import canonical_output, describe_schema
-from a2human.skill_catalog import CATALOG_IDS, skill_catalog
+from a2human.domain.rules import DomainError, create_seed, publish_agent, receive_command, set_availability, submit_artifact
+from a2human.domain.schema_fields import canonical_output, describe_schema
+from a2human.domain.skill_catalog import CATALOG_IDS, skill_catalog
 
 PRESETS = [
     ("hand_draw", "碳基图像生成"),
@@ -246,7 +246,7 @@ def test_a_custom_name_cannot_shadow_a_catalog_id():
     kept = publish_agent(store, {"name": "老周", "bio": "接活。", "skills": [{"name": "neighborhood", "description": "邻里通知写顺。"}]})
     assert kept["skills"][0]["name"] == "neighborhood"
     with pytest.raises(DomainError, match="预置技能"):
-        from a2human.rules import update_agent
+        from a2human.domain.rules import update_agent
 
         update_agent(store, kept["id"], {"name": "老周", "bio": "接活。", "skills": [{"name": "Paper_Think", "description": "自己起的名"}]})
 
@@ -381,7 +381,7 @@ def test_dispatch_breaks_least_open_ties_with_the_chooser(monkeypatch):
         picked["ids"] = [item["id"] for item in items]
         return items[-1]
 
-    monkeypatch.setattr("a2human.dispatch.default_choose", choose)
+    monkeypatch.setattr("a2human.domain.dispatch.default_choose", choose)
     sent = result_of(dispatch_a2a(
         store,
         {"kind": "dispatch"},

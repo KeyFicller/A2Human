@@ -2,9 +2,9 @@ import uuid
 
 import pytest
 
-from a2human.copy import wire
-from a2human.rules import DomainError, _command_title, decide_task, publish_agent, receive_command, score_task, set_availability, set_progress, skip_score, submit_artifact, work_record
-from a2human.rules import create_seed
+from a2human.i18n.copy import wire
+from a2human.domain.rules import DomainError, _command_title, decide_task, publish_agent, receive_command, score_task, set_availability, set_progress, skip_score, submit_artifact, work_record
+from a2human.domain.rules import create_seed
 
 counting = {"name": "计数", "description": "数清画面或文字里的东西，只交回数字。"}
 

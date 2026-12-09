@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from a2human.copy import localize_error, phrase
+from a2human.i18n.copy import localize_error, phrase
 
 __all__ = ["en", "localize_error", "zh"]
 

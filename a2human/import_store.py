@@ -10,9 +10,9 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from a2human.jsonutil import loads
-from a2human.rules import create_seed
-from a2human.store import update_store
+from a2human.utils.jsonutil import loads
+from a2human.domain.rules import create_seed
+from a2human.persistence.store import update_store
 
 
 def _read(path: Path) -> dict[str, Any]:

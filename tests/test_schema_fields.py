@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from a2human.schema_fields import canonical_output, describe_schema, draft_from_schema, fields_to_schema, schema_payload, schema_to_fields
+from a2human.domain.schema_fields import canonical_output, describe_schema, draft_from_schema, fields_to_schema, schema_payload, schema_to_fields
 
 
 def test_plain_fields_become_an_object_schema_and_read_back():

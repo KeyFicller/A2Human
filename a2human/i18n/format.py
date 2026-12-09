@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import math
 
-from a2human.copy import phrase
+from a2human.i18n.copy import phrase
 
 KIND_PATH = {
     "task.submit": "format.kind.submit",

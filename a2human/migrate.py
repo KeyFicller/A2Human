@@ -11,7 +11,7 @@ from alembic.config import Config
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlmodel import text
 
-from a2human.db import database_url
+from a2human.persistence.db import database_url
 
 
 def _config() -> Config:
@@ -27,7 +27,7 @@ def upgrade() -> None:
 
 
 async def wait_for_services(attempts: int = 60) -> None:
-    from a2human.db import redis_client
+    from a2human.persistence.db import redis_client
 
     last: Exception | None = None
     for _ in range(attempts):

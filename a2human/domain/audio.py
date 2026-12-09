@@ -10,7 +10,7 @@ import base64
 import re
 from typing import Any
 
-from a2human.copy import wire
+from a2human.i18n.copy import wire
 
 AUDIO_TYPES = ("audio/webm", "audio/wav", "audio/mpeg")
 RAW_MAX = 3_000_000

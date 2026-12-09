@@ -10,8 +10,8 @@ import json
 import math
 from typing import Any
 
-from a2human.copy import phrase, wire
-from a2human.jsonutil import dumps, loads
+from a2human.i18n.copy import phrase, wire
+from a2human.utils.jsonutil import dumps, loads
 
 FIELD_TYPES = ("string", "integer", "number", "boolean", "image", "audio")
 ENUM_MAX = 20
