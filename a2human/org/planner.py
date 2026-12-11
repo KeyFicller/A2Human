@@ -14,8 +14,10 @@ from typing import Any
 import httpx
 
 from a2human.org.guardrails import TokenBudget, sanitize_untrusted_artifact
+from a2human.org.memory import lexical_overlap_score
 
 MEMORY_CONTAINMENT_THRESHOLD = 0.82
+PROCEDURAL_REUSE_THRESHOLD = 0.45
 MAX_DAG_DEPTH = 3
 MAX_SUBTASKS = 5
 
@@ -42,9 +44,87 @@ def validate_dag(subtasks: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return cleaned
 
 
-def build_handoff_brief(base_brief: str, upstream_results: list[dict[str, Any]]) -> str:
-    """Trace-to-Handoff: compress upstream Stage outputs into a focused brief for downstream humans/agents."""
-    if not upstream_results:
+def compute_critical_path_seconds(subtasks: list[dict[str, Any]]) -> int:
+    """Compute the longest SLA dependency path (critical path) across the DAG."""
+    finish: dict[int, int] = {}
+    for item in subtasks:
+        idx = int(item["index"])
+        sla = int(item.get("slaSeconds") or 60)
+        deps = item.get("dependsOn") or []
+        start = max((finish.get(int(d), 0) for d in deps), default=0)
+        finish[idx] = start + sla
+    return max(finish.values(), default=0)
+
+
+def verify_and_repair_plan(
+    subtasks: list[dict[str, Any]],
+    skills_catalog: list[dict[str, Any]],
+    run_id: str,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Plan-Verify-Repair Critic: fix hallucinated/offline skills, deduplicate, and enforce DAG invariants."""
+    available_names = {c["skill"] for c in skills_catalog}
+    repaired_skills: list[dict[str, str]] = []
+    dropped_skills: list[str] = []
+    seen_skills: set[str] = set()
+    normalized: list[dict[str, Any]] = []
+
+    for item in subtasks[:MAX_SUBTASKS]:
+        skill = str(item.get("skill") or "").strip()
+        if skill not in available_names:
+            # Repair: pick closest online skill by lexical similarity on name + description
+            best_skill: str | None = None
+            best_score = -1.0
+            for cand in skills_catalog:
+                if cand["skill"] in seen_skills:
+                    continue
+                score = lexical_overlap_score(
+                    f"{skill} {item.get('brief', '')}",
+                    f"{cand['skill']} {cand.get('description', '')}",
+                )
+                if score > best_score:
+                    best_score = score
+                    best_skill = cand["skill"]
+            if best_skill:
+                repaired_skills.append({"requested": skill, "repairedTo": best_skill})
+                skill = best_skill
+            else:
+                dropped_skills.append(skill)
+                continue
+
+        if skill in seen_skills:
+            continue
+        seen_skills.add(skill)
+        idx = len(normalized)
+        preferred = item.get("preferredNodeType")
+        sla_seconds = int(item.get("slaSeconds") or (30 if preferred == "agent_cs" else 60))
+        normalized.append({
+            "index": idx,
+            "skill": skill,
+            "brief": item.get("brief") or "",
+            "preferredNodeType": preferred,
+            "slaSeconds": sla_seconds,
+            "dependsOn": item.get("dependsOn") or [],
+            "idempotencyKey": f"{run_id}:{idx}:{skill}",
+        })
+
+    validated = validate_dag(normalized)
+    critical_path = compute_critical_path_seconds(validated)
+    report = {
+        "verified": True,
+        "repairedSkills": repaired_skills,
+        "droppedSkills": dropped_skills,
+        "criticalPathSeconds": critical_path,
+    }
+    return validated, report
+
+
+def build_handoff_brief(
+    base_brief: str,
+    upstream_results: list[dict[str, Any]],
+    failed_upstream: list[dict[str, Any]] | None = None,
+) -> str:
+    """Trace-to-Handoff: compress upstream Stage outputs and failure notices for downstream nodes."""
+    if not upstream_results and not failed_upstream:
         return base_brief
     lines = [base_brief, "", "=== Upstream Context (Trace-to-Handoff) ==="]
     for res in upstream_results:
@@ -52,6 +132,10 @@ def build_handoff_brief(base_brief: str, upstream_results: list[dict[str, Any]])
         if len(summary) > 280:
             summary = summary[:277] + "..."
         lines.append(f"- [{res.get('nodeType', 'node')}:{res.get('skill', 'skill')}] {summary}")
+    for failed in failed_upstream or []:
+        lines.append(
+            f"- [UPSTREAM_TIMEOUT:{failed.get('skill', 'skill')}] Node timed out before delivering evidence; proceed conservatively."
+        )
     return "\n".join(lines)
 
 
@@ -130,76 +214,85 @@ async def plan_dag(
     memory_hits: list[dict[str, Any]],
     requested_skills: list[str] | None = None,
     max_subtasks: int = 3,
+    procedural_hits: list[dict[str, Any]] | None = None,
+    budget: TokenBudget | None = None,
 ) -> dict[str, Any]:
-    """Decide between Memory Containment Hit vs 1-to-Many parallel subtask DAG."""
+    """Memory-Guided Plan-Verify-Repair: Containment -> Procedural Reuse -> Multi-Stage DAG."""
     if memory_hits and memory_hits[0].get("similarity", 0.0) >= MEMORY_CONTAINMENT_THRESHOLD:
         top = memory_hits[0]
         return {
             "containedByMemory": True,
             "directAnswer": top["content"],
             "subtasks": [],
+            "verification": {"verified": True, "repairedSkills": [], "droppedSkills": [], "criticalPathSeconds": 0},
         }
 
     skills_catalog = _available_skills(agents)
-    llm_plan = await _call_llm_json(
-        "You are an Org Manager Agent. Decompose the goal into a 1-to-3 node DAG matching available skills. "
-        "Prefer CS agents in stage 0 (dependsOn: []) to gather evidence and BS humans in stage 1 (dependsOn: [0...]) for final judgment. "
-        'Return JSON: {"subtasks": [{"skill": str, "brief": str, "preferredNodeType": "human_bs"|"agent_cs"|null, "slaSeconds": int, "dependsOn": [int]}]}',
-        json.dumps({"goal": goal, "availableSkills": skills_catalog, "memoryHits": [m["content"] for m in memory_hits[:2]]}, ensure_ascii=False),
-    )
+    available_names = {c["skill"] for c in skills_catalog}
 
+    # Memory-Guided Planning: reuse a proven procedural DAG template when available and matched
+    planned_from_procedural: str | None = None
     raw_subtasks: list[dict[str, Any]] = []
-    if llm_plan and isinstance(llm_plan.get("subtasks"), list) and llm_plan["subtasks"]:
-        raw_subtasks = llm_plan["subtasks"][:max_subtasks]
-    else:
-        chosen_skills: list[str] = []
-        if requested_skills:
-            chosen_skills = [s for s in requested_skills if any(c["skill"] == s for c in skills_catalog)]
-        if not chosen_skills:
-            chosen_skills = [c["skill"] for c in skills_catalog[:max_subtasks]]
+    if procedural_hits and procedural_hits[0].get("similarity", 0.0) >= PROCEDURAL_REUSE_THRESHOLD:
+        top_proc = procedural_hits[0]
+        steps = (top_proc.get("provenance") or {}).get("templateSteps") or []
+        if isinstance(steps, list) and steps and any(s.get("skill") in available_names for s in steps):
+            planned_from_procedural = top_proc.get("id")
+            for step in steps[:max_subtasks]:
+                preferred = step.get("nodeType")
+                raw_subtasks.append({
+                    "skill": step["skill"],
+                    "brief": f"[{step['skill']}] Execute proven org workflow step for: {goal}",
+                    "preferredNodeType": preferred,
+                    "slaSeconds": 30 if preferred == "agent_cs" else 60,
+                    "dependsOn": step.get("dependsOn") or [],
+                })
 
-        cs_entries = [next(c for c in skills_catalog if c["skill"] == s) for s in chosen_skills if "agent_cs" in next(c for c in skills_catalog if c["skill"] == s)["nodeTypes"]]
-        bs_only = [next(c for c in skills_catalog if c["skill"] == s) for s in chosen_skills if "agent_cs" not in next(c for c in skills_catalog if c["skill"] == s)["nodeTypes"]]
+    if not raw_subtasks:
+        llm_plan = await _call_llm_json(
+            "You are an Org Manager Agent. Decompose the goal into a 1-to-3 node DAG matching available skills. "
+            "Prefer CS agents in stage 0 (dependsOn: []) to gather evidence and BS humans in stage 1 (dependsOn: [0...]) for final judgment. "
+            'Return JSON: {"subtasks": [{"skill": str, "brief": str, "preferredNodeType": "human_bs"|"agent_cs"|null, "slaSeconds": int, "dependsOn": [int]}]}',
+            json.dumps({"goal": goal, "availableSkills": skills_catalog, "memoryHits": [m["content"] for m in memory_hits[:2]]}, ensure_ascii=False),
+            budget=budget,
+        )
+        if llm_plan and isinstance(llm_plan.get("subtasks"), list) and llm_plan["subtasks"]:
+            raw_subtasks = llm_plan["subtasks"][:max_subtasks]
+        else:
+            chosen_skills: list[str] = []
+            if requested_skills:
+                chosen_skills = [s for s in requested_skills if s in available_names]
+            if not chosen_skills:
+                chosen_skills = [c["skill"] for c in skills_catalog[:max_subtasks]]
 
-        # Stage 0: parallel CS Personal Agents gather local evidence/analysis
-        for entry in cs_entries:
-            raw_subtasks.append({
-                "skill": entry["skill"],
-                "brief": f"[{entry['skill']}] Gather local evidence & analysis for: {goal}",
-                "preferredNodeType": "agent_cs",
-                "slaSeconds": 30,
-                "dependsOn": [],
-            })
-        cs_indices = list(range(len(cs_entries)))
-        # Stage 1: BS Humans receive compressed Stage 0 context for final judgment/sign-off
-        for entry in bs_only:
-            raw_subtasks.append({
-                "skill": entry["skill"],
-                "brief": f"[{entry['skill']}] Review upstream findings and provide final decision for: {goal}",
-                "preferredNodeType": "human_bs",
-                "slaSeconds": 60,
-                "dependsOn": cs_indices,
-            })
+            cs_entries = [next(c for c in skills_catalog if c["skill"] == s) for s in chosen_skills if "agent_cs" in next(c for c in skills_catalog if c["skill"] == s)["nodeTypes"]]
+            bs_only = [next(c for c in skills_catalog if c["skill"] == s) for s in chosen_skills if "agent_cs" not in next(c for c in skills_catalog if c["skill"] == s)["nodeTypes"]]
 
-    subtasks = []
-    for idx, item in enumerate(raw_subtasks):
-        skill_name = item["skill"]
-        preferred = item.get("preferredNodeType")
-        sla_seconds = int(item.get("slaSeconds") or (30 if preferred == "agent_cs" else 60))
-        subtasks.append({
-            "index": idx,
-            "skill": skill_name,
-            "brief": item.get("brief") or goal,
-            "preferredNodeType": preferred,
-            "slaSeconds": sla_seconds,
-            "dependsOn": item.get("dependsOn") or [],
-            "idempotencyKey": f"{run_id}:{idx}:{skill_name}",
-        })
+            for entry in cs_entries:
+                raw_subtasks.append({
+                    "skill": entry["skill"],
+                    "brief": f"[{entry['skill']}] Gather local evidence & analysis for: {goal}",
+                    "preferredNodeType": "agent_cs",
+                    "slaSeconds": 30,
+                    "dependsOn": [],
+                })
+            cs_indices = list(range(len(cs_entries)))
+            for entry in bs_only:
+                raw_subtasks.append({
+                    "skill": entry["skill"],
+                    "brief": f"[{entry['skill']}] Review upstream findings and provide final decision for: {goal}",
+                    "preferredNodeType": "human_bs",
+                    "slaSeconds": 60,
+                    "dependsOn": cs_indices,
+                })
 
-    validated = validate_dag(subtasks)
+    validated, verification = verify_and_repair_plan(raw_subtasks, skills_catalog, run_id)
     return {
         "containedByMemory": False,
         "directAnswer": None,
+        "plannedFromProceduralMemory": planned_from_procedural,
+        "criticalPathSeconds": verification["criticalPathSeconds"],
+        "verification": verification,
         "subtasks": validated,
     }
 

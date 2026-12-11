@@ -10,7 +10,14 @@ from sqlmodel import select
 
 from a2human.domain.rules import DomainError, expire_scores, present_agent
 from a2human.org.guardrails import authorize_request
-from a2human.org.manager import _memory_row_to_dict, _run_row_to_dict, advance_org_run, replay_dlq_run, start_org_run
+from a2human.org.manager import (
+    _memory_row_to_dict,
+    _run_row_to_dict,
+    advance_org_run,
+    replay_dlq_run,
+    run_memory_consolidation,
+    start_org_run,
+)
 from a2human.org.metrics import render_prometheus_metrics
 from a2human.org.repo import collect_org_db_stats
 from a2human.persistence.db import session_maker
@@ -153,6 +160,15 @@ async def list_org_memories(request: Request, include_expired: bool = False) -> 
         data.pop("embedding", None)
         items.append(data)
     return json_response(items)
+
+
+@router.post("/memories/consolidate")
+async def post_consolidate_memories(request: Request) -> Response:
+    ok, org_id = _extract_auth(request)
+    if not ok:
+        return json_response({"error": "unauthorized"}, 401)
+    result = await run_memory_consolidation(org_id=org_id)
+    return json_response(result)
 
 
 @router.get("/roster")

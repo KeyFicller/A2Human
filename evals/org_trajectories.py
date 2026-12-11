@@ -25,8 +25,22 @@ from a2human.domain.rules import publish_agent, register_cs_agent, set_availabil
 from a2human.org.guardrails import TokenBudget, sanitize_untrusted_artifact
 from a2human.org.manager import _create_market_task
 from a2human.org.metrics import render_prometheus_metrics
-from a2human.org.memory import distill_memory, reap_stale_cs_agents, search_memories, should_distill_memory, update_capability_weight
-from a2human.org.planner import aggregate_results, build_handoff_brief, plan_dag, validate_dag
+from a2human.org.memory import (
+    consolidate_memories,
+    distill_memory,
+    distill_procedural_memory,
+    reap_stale_cs_agents,
+    search_memories,
+    should_distill_memory,
+    update_capability_weight,
+)
+from a2human.org.planner import (
+    aggregate_results,
+    build_handoff_brief,
+    plan_dag,
+    validate_dag,
+    verify_and_repair_plan,
+)
 
 
 @dataclass
@@ -265,6 +279,67 @@ def eval_prometheus_metrics_exposition() -> TrajectoryResult:
     return TrajectoryResult("prometheus_metrics_exposition", ok, f"lines={len(text.splitlines())}")
 
 
+def eval_hybrid_rrf_and_consolidation() -> TrajectoryResult:
+    m1, _ = distill_memory(
+        run_id="eval-c1",
+        goal="Mitigate ERR_502_GATEWAY latency spike",
+        final_output="Increase upstream timeout to 60s.",
+        participants=[],
+        avg_score=4.5,
+        memory_type="episodic",
+    )
+    m1["createdAt"] = "2025-01-01T00:00:00+00:00"
+    m2, _ = distill_memory(
+        run_id="eval-c2",
+        goal="Mitigate ERR_502_GATEWAY latency spike",
+        final_output="Increase upstream timeout to 60s and warm connection pool.",
+        participants=[],
+        avg_score=5.0,
+        memory_type="episodic",
+    )
+    m2["accessCount"] = 4
+    hits = search_memories([m1, m2], "ERR_502_GATEWAY")
+    consolidated, archived = consolidate_memories([m1, m2], org_id="default", min_cluster_size=2)
+    ok = len(hits) == 2 and hits[0]["id"] == m2["id"] and len(consolidated) == 1 and len(archived) == 2
+    return TrajectoryResult(
+        "hybrid_rrf_and_memory_consolidation",
+        ok,
+        f"topFresh={hits[0]['id'] == m2['id']}, consolidated={len(consolidated)}, archived={len(archived)}",
+    )
+
+
+def eval_procedural_planning_and_plan_repair() -> TrajectoryResult:
+    store = _seed_hybrid_org()
+    proc = distill_procedural_memory(
+        run_id="eval-p1",
+        goal="Deploy payment hotfix",
+        subtasks=[
+            {"stageIndex": 0, "skill": "code_review", "nodeType": "agent_cs", "dependsOn": []},
+            {"stageIndex": 1, "skill": "risk_review", "nodeType": "human_bs", "dependsOn": [0]},
+        ],
+        avg_score=5.0,
+    )
+    proc_hits = search_memories([proc], "Deploy payment hotfix", memory_types={"procedural"})
+    plan = asyncio.run(plan_dag("eval-p2", "Deploy payment hotfix", store["agents"], memory_hits=[], procedural_hits=proc_hits))
+    repaired, report = verify_and_repair_plan(
+        [{"skill": "nonexistent_code_checker", "brief": "Inspect local PR diffs", "preferredNodeType": "agent_cs", "dependsOn": []}],
+        [{"skill": "code_review", "description": "Inspect local PR diffs", "nodeTypes": ["agent_cs"]}],
+        run_id="eval-p3",
+    )
+    ok = (
+        plan["plannedFromProceduralMemory"] == proc["id"]
+        and plan["criticalPathSeconds"] == 90
+        and len(repaired) == 1
+        and repaired[0]["skill"] == "code_review"
+        and len(report["repairedSkills"]) == 1
+    )
+    return TrajectoryResult(
+        "procedural_planning_and_plan_repair",
+        ok,
+        f"reusedProcedural={plan['plannedFromProceduralMemory'] == proc['id']}, criticalPath={plan['criticalPathSeconds']}s, repaired={repaired[0]['skill']}",
+    )
+
+
 TRAJECTORIES: list[Callable[[], TrajectoryResult]] = [
     eval_hybrid_fanout,
     eval_capability_routing_and_sla_reroute,
@@ -279,6 +354,8 @@ TRAJECTORIES: list[Callable[[], TrajectoryResult]] = [
     eval_pii_and_prompt_injection_defense,
     eval_token_budget_circuit_breaker,
     eval_prometheus_metrics_exposition,
+    eval_hybrid_rrf_and_consolidation,
+    eval_procedural_planning_and_plan_repair,
 ]
 
 

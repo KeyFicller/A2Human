@@ -13,7 +13,9 @@ from a2human.domain.dispatch import route_dispatch
 from a2human.domain.rules import DomainError, now_iso, remember, score_task
 from a2human.org.guardrails import TokenBudget, emit_audit_event
 from a2human.org.memory import (
+    consolidate_memories,
     distill_memory,
+    distill_procedural_memory,
     embed_text_async,
     reap_stale_cs_agents,
     search_memories,
@@ -97,10 +99,13 @@ def _memory_row_to_dict(row: OrgMemoryRow) -> dict[str, Any]:
     return {
         "id": row.id,
         "orgId": row.org_id,
+        "memoryType": row.memory_type,
         "scope": row.scope,
         "content": row.content,
         "embedding": row.embedding,
         "provenance": row.provenance,
+        "importance": row.importance,
+        "accessCount": row.access_count,
         "validUntil": row.valid_until.isoformat() if row.valid_until else None,
         "createdAt": row.created_at.isoformat(),
     }
@@ -166,9 +171,43 @@ async def start_org_run(
         snapshot_agents = await fetch_on_duty_nodes(session)
 
     query_embedding = await embed_text_async(goal)
-    memory_hits = search_memories(active_memories, goal, top_k=5, query_embedding=query_embedding, org_id=org_id)
+    memory_hits = search_memories(
+        active_memories,
+        goal,
+        top_k=5,
+        query_embedding=query_embedding,
+        org_id=org_id,
+        memory_types={"semantic", "episodic"},
+    )
+    procedural_hits = search_memories(
+        active_memories,
+        goal,
+        top_k=3,
+        query_embedding=query_embedding,
+        org_id=org_id,
+        memory_types={"procedural"},
+    )
 
-    plan = await plan_dag(run_id, goal, snapshot_agents, memory_hits, requested_skills=requested_skills)
+    # Reinforce access_count on retrieved memories
+    hit_ids = [m["id"] for m in (memory_hits[:2] + procedural_hits[:1])]
+    if hit_ids:
+        async with session_maker()() as session:
+            for mid in hit_ids:
+                mrow = await session.get(OrgMemoryRow, mid)
+                if mrow:
+                    mrow.access_count += 1
+                    session.add(mrow)
+            await session.commit()
+
+    plan = await plan_dag(
+        run_id,
+        goal,
+        snapshot_agents,
+        memory_hits,
+        requested_skills=requested_skills,
+        procedural_hits=procedural_hits,
+        budget=budget,
+    )
     plan["tokenBudget"] = budget.to_dict()
 
     # Fast path: answered directly by organizational shared memory (Containment Hit)
@@ -416,6 +455,7 @@ async def _advance_org_run_locked(run_id: str, max_reroutes: int = 2) -> dict[st
 
         # 2. Unlock blocked downstream DAG stages whose upstream dependencies have settled
         status_by_stage = {st.stage_index: st.status for st in subtasks}
+        subtask_by_stage = {st.stage_index: st for st in subtasks}
         for st in subtasks:
             if st.status != "blocked":
                 continue
@@ -423,7 +463,16 @@ async def _advance_org_run_locked(run_id: str, max_reroutes: int = 2) -> dict[st
             if not all(status_by_stage.get(idx) in {"delivered", "timed_out"} for idx in deps):
                 continue
             upstream_results = [delivered_by_stage[idx] for idx in deps if idx in delivered_by_stage]
-            handoff_brief = build_handoff_brief(st.brief or run_row.goal, upstream_results)
+            failed_upstream = [
+                {"stageIndex": idx, "skill": subtask_by_stage[idx].skill}
+                for idx in deps
+                if status_by_stage.get(idx) == "timed_out" and idx in subtask_by_stage
+            ]
+            handoff_brief = build_handoff_brief(
+                st.brief or run_row.goal,
+                upstream_results,
+                failed_upstream=failed_upstream,
+            )
             node_types = {st.node_type} if st.node_type in {"human_bs", "agent_cs"} else None
             try:
                 node = route_dispatch(store, st.skill, ORG_MANAGER_NAME, None, node_types=node_types)
@@ -612,14 +661,49 @@ async def _advance_org_run_locked(run_id: str, max_reroutes: int = 2) -> dict[st
                 OrgMemoryRow(
                     id=new_mem["id"],
                     org_id=locked_row.org_id,
+                    memory_type=new_mem["memoryType"],
                     scope=new_mem["scope"],
                     content=new_mem["content"],
                     embedding=new_mem["embedding"],
                     provenance=new_mem["provenance"],
+                    importance=new_mem["importance"],
+                    access_count=0,
                     valid_until=None,
                     created_at=now,
                 )
             )
+            if avg_score is not None and avg_score >= 4.0 and subtasks:
+                proc_mem = distill_procedural_memory(
+                    run_id=run_id,
+                    goal=locked_row.goal,
+                    subtasks=[
+                        {
+                            "stageIndex": st.stage_index,
+                            "skill": st.skill,
+                            "nodeType": st.node_type,
+                            "dependsOn": st.depends_on or [],
+                        }
+                        for st in subtasks
+                    ],
+                    avg_score=avg_score,
+                    org_id=locked_row.org_id,
+                    now=now,
+                )
+                session.add(
+                    OrgMemoryRow(
+                        id=proc_mem["id"],
+                        org_id=locked_row.org_id,
+                        memory_type="procedural",
+                        scope=proc_mem["scope"],
+                        content=proc_mem["content"],
+                        embedding=proc_mem["embedding"],
+                        provenance=proc_mem["provenance"],
+                        importance=proc_mem["importance"],
+                        access_count=0,
+                        valid_until=None,
+                        created_at=now,
+                    )
+                )
 
         is_dead_letter = len(subtask_results) == 0
         duration_ms = max(0, int((now - locked_row.created_at).total_seconds() * 1000))
@@ -696,6 +780,43 @@ async def replay_dlq_run(run_id: str, org_id: str = "default") -> dict[str, Any]
 
     emit_audit_event("org.run.dlq_replayed", orgId=org_id, runId=run_id, replayCount=replay_count)
     return await advance_org_run(run_id)
+
+
+async def run_memory_consolidation(org_id: str = "default") -> dict[str, Any]:
+    """Consolidate clustered episodic memories into semantic organizational rules."""
+    now = _now_utc()
+    async with session_maker()() as session:
+        active = await _load_active_memories(session, org_id=org_id)
+        new_semantics, archived_ids = consolidate_memories(active, org_id=org_id, now=now)
+        for old_id in archived_ids:
+            row = await session.get(OrgMemoryRow, old_id)
+            if row:
+                row.valid_until = now
+                session.add(row)
+        for mem in new_semantics:
+            session.add(
+                OrgMemoryRow(
+                    id=mem["id"],
+                    org_id=org_id,
+                    memory_type="semantic",
+                    scope=mem["scope"],
+                    content=mem["content"],
+                    embedding=mem["embedding"],
+                    provenance=mem["provenance"],
+                    importance=mem["importance"],
+                    access_count=mem["accessCount"],
+                    valid_until=None,
+                    created_at=now,
+                )
+            )
+        await session.commit()
+    emit_audit_event(
+        "org.memories.consolidated",
+        orgId=org_id,
+        createdSemantic=len(new_semantics),
+        archivedEpisodic=len(archived_ids),
+    )
+    return {"createdSemantic": len(new_semantics), "archivedEpisodic": len(archived_ids)}
 
 
 async def reconcile_active_runs() -> int:

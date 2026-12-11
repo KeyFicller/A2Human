@@ -9,8 +9,22 @@ from a2human.domain.rules import DomainError, publish_agent, register_cs_agent, 
 from a2human.domain.dispatch import route_dispatch
 from a2human.org.guardrails import TokenBudget, authorize_request, sanitize_untrusted_artifact
 from a2human.org.manager import _create_market_task
-from a2human.org.memory import distill_memory, reap_stale_cs_agents, search_memories, should_distill_memory, update_capability_weight
-from a2human.org.planner import aggregate_results, build_handoff_brief, plan_dag, validate_dag
+from a2human.org.memory import (
+    consolidate_memories,
+    distill_memory,
+    distill_procedural_memory,
+    reap_stale_cs_agents,
+    search_memories,
+    should_distill_memory,
+    update_capability_weight,
+)
+from a2human.org.planner import (
+    aggregate_results,
+    build_handoff_brief,
+    plan_dag,
+    validate_dag,
+    verify_and_repair_plan,
+)
 
 
 def test_memory_distillation_supersedes_old_consensus() -> None:
@@ -239,3 +253,79 @@ def test_enterprise_guardrails_multitenancy_pii_injection_and_budget() -> None:
     assert budget.consume(60) is True
     assert budget.consume(50) is False
     assert budget.used_tokens == 60
+
+
+def test_advanced_memory_rrf_decay_consolidation_and_procedural_planning() -> None:
+    # 1. Hybrid RRF + Recency Decay: fresh + accessed memory outranks stale identical memory
+    stale_mem, _ = distill_memory(
+        run_id="r-old",
+        goal="Fix ERR_502_GATEWAY on checkout upstream",
+        final_output="Restart envoy proxy and check pool timeout.",
+        participants=[],
+        avg_score=4.5,
+        memory_type="episodic",
+    )
+    stale_mem["createdAt"] = "2025-01-01T00:00:00+00:00"
+    fresh_mem, _ = distill_memory(
+        run_id="r-new",
+        goal="Fix ERR_502_GATEWAY on checkout upstream",
+        final_output="Increase envoy upstream_idle_timeout to 60s.",
+        participants=[],
+        avg_score=5.0,
+        memory_type="episodic",
+    )
+    fresh_mem["accessCount"] = 5
+
+    hits = search_memories([stale_mem, fresh_mem], "ERR_502_GATEWAY checkout")
+    assert len(hits) == 2
+    assert hits[0]["id"] == fresh_mem["id"]
+    assert hits[0]["lexicalSimilarity"] > 0
+
+    # 2. Memory Consolidation ("Dreaming"): merges similar episodics into 1 semantic rule
+    consolidated, archived = consolidate_memories([stale_mem, fresh_mem], org_id="default", min_cluster_size=2)
+    assert len(consolidated) == 1
+    assert consolidated[0]["memoryType"] == "semantic"
+    assert set(archived) == {stale_mem["id"], fresh_mem["id"]}
+
+    # 3. Procedural Memory -> Memory-Guided Planning
+    proc = distill_procedural_memory(
+        run_id="r-proc",
+        goal="Release payment hotfix safely",
+        subtasks=[
+            {"stageIndex": 0, "skill": "code_review", "nodeType": "agent_cs", "dependsOn": []},
+            {"stageIndex": 1, "skill": "risk_review", "nodeType": "human_bs", "dependsOn": [0]},
+        ],
+        avg_score=5.0,
+    )
+    proc_hits = search_memories([proc], "Release payment hotfix safely", memory_types={"procedural"})
+    assert len(proc_hits) == 1
+
+    store = {"agents": [], "tasks": [], "messages": []}
+    human = publish_agent(
+        store,
+        {"name": "Maya Lead", "bio": "Risk", "skills": [{"name": "risk_review", "description": "Final risk sign-off"}]},
+    )
+    set_availability(store, human["id"], True)
+    register_cs_agent(
+        store,
+        {"name": "Code Bot", "bio": "Code", "skills": [{"name": "code_review", "description": "Inspect code diffs"}]},
+    )
+
+    plan = asyncio.run(
+        plan_dag("run-guided", "Release payment hotfix safely", store["agents"], memory_hits=[], procedural_hits=proc_hits)
+    )
+    assert plan["plannedFromProceduralMemory"] == proc["id"]
+    assert plan["criticalPathSeconds"] == 90  # 30s CS + 60s BS along critical path
+
+    # 4. Plan-Verify-Repair Critic: repairs hallucinated skill + failure-aware handoff
+    repaired, report = verify_and_repair_plan(
+        [{"skill": "code_audit_hallucinated", "brief": "Inspect code diffs", "preferredNodeType": "agent_cs", "dependsOn": []}],
+        [{"skill": "code_review", "description": "Inspect code diffs", "nodeTypes": ["agent_cs"]}],
+        run_id="run-repair",
+    )
+    assert len(repaired) == 1
+    assert repaired[0]["skill"] == "code_review"
+    assert len(report["repairedSkills"]) == 1
+
+    handoff = build_handoff_brief("Final sign-off", [], failed_upstream=[{"stageIndex": 0, "skill": "code_review"}])
+    assert "UPSTREAM_TIMEOUT:code_review" in handoff

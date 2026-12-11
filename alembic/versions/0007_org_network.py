@@ -61,10 +61,13 @@ def upgrade() -> None:
         "org_memories",
         sa.Column("id", sa.Text(), primary_key=True),
         sa.Column("org_id", sa.Text(), nullable=False, server_default="default"),
+        sa.Column("memory_type", sa.Text(), nullable=False, server_default="semantic"),
         sa.Column("scope", sa.Text(), nullable=False),
         sa.Column("content", sa.Text(), nullable=False),
         sa.Column("embedding", postgresql.JSONB(), nullable=True),
         sa.Column("provenance", postgresql.JSONB(), nullable=True),
+        sa.Column("importance", sa.Float(), nullable=False, server_default="0.7"),
+        sa.Column("access_count", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("valid_until", sa.DateTime(timezone=True), nullable=True),
         sa.Column("created_at", sa.DateTime(timezone=True), nullable=False),
     )

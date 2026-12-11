@@ -172,9 +172,12 @@ class OrgMemoryRow(SQLModel, table=True):
 
     id: str = Field(primary_key=True, sa_type=Text)
     org_id: str = Field(default="default", sa_type=Text)
+    memory_type: str = Field(default="semantic", sa_type=Text)
     scope: str = Field(sa_type=Text)
     content: str = Field(sa_type=Text)
     embedding: list | None = Field(default=None, sa_column=Column(JSONB))
     provenance: dict | None = Field(default=None, sa_column=Column(JSONB))
+    importance: float = Field(default=0.7)
+    access_count: int = Field(default=0)
     valid_until: datetime | None = Field(default=None, sa_type=DateTime(timezone=True))
     created_at: datetime = Field(sa_type=DateTime(timezone=True))
