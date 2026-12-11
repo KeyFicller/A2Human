@@ -117,15 +117,21 @@ async def load_market(session: AsyncSession) -> dict[str, Any]:
         "_seq": {"agents": {}, "tasks": {}, "messages": {}},
     }
     for row in agents:
-        store["agents"].append({
+        agent_dict: dict[str, Any] = {
             "id": row.id,
             "name": row.name,
             "bio": row.bio,
             "human": row.human,
             "available": row.available,
+            "nodeType": row.node_type,
             "skills": [_skill_dict(skill) for skill in by_agent.get(row.id, [])],
             "createdAt": from_datetime(row.created_at),
-        })
+        }
+        if row.capability_weights is not None:
+            agent_dict["capabilityWeights"] = row.capability_weights
+        if row.last_heartbeat_at is not None:
+            agent_dict["lastHeartbeatAt"] = from_datetime(row.last_heartbeat_at)
+        store["agents"].append(agent_dict)
         store["_versions"]["agents"][row.id] = row.version
         store["_seq"]["agents"][row.id] = row.seq
     for row in tasks:
@@ -181,6 +187,9 @@ def _fill_agent(row: AgentRow, agent: dict[str, Any], seq: int, version: int) ->
     row.bio = agent["bio"]
     row.human = bool(agent["human"])
     row.available = bool(agent["available"])
+    row.node_type = agent.get("nodeType") or ("human_bs" if row.human else "agent_cs")
+    row.capability_weights = agent.get("capabilityWeights")
+    row.last_heartbeat_at = to_datetime(agent["lastHeartbeatAt"]) if agent.get("lastHeartbeatAt") else None
     row.created_at = to_datetime(agent["createdAt"])
     row.seq = seq
     row.version = version

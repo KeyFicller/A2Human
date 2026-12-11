@@ -51,11 +51,64 @@ export type Agent = {
   bio: string
   human: boolean
   available: boolean
+  nodeType?: "human_bs" | "agent_cs" | "org_manager"
+  capabilityWeights?: Record<string, number>
+  lastHeartbeatAt?: string
   skills: Skill[]
   createdAt: string
   completed?: number
   averageScore?: number | null
   averageDuration?: number | null
+}
+
+export type OrgSubtask = {
+  id: string
+  runId: string
+  taskId: string | null
+  assignedNodeId: string
+  nodeType: string
+  skill: string
+  status: string
+  idempotencyKey: string
+  slaDeadline: string
+  rerouteCount: number
+}
+
+export type OrgRun = {
+  id: string
+  goal: string
+  callerId: string
+  status: string
+  dagPlan?: {
+    containedByMemory?: boolean
+    directAnswer?: string | null
+    subtasks?: Array<{
+      index: number
+      skill: string
+      brief: string
+      preferredNodeType?: string | null
+      slaSeconds?: number
+      idempotencyKey: string
+    }>
+  } | null
+  memoryHits?: Array<{ id: string; similarity: number; scope: string }>
+  finalOutput: string | null
+  createdAt: string
+  updatedAt: string
+  subtasks?: OrgSubtask[]
+}
+
+export type OrgMemory = {
+  id: string
+  scope: string
+  content: string
+  provenance?: {
+    runId?: string
+    participants?: Array<{ nodeId: string; nodeType: string; skill: string }>
+    avgScore?: number | null
+  } | null
+  validUntil: string | null
+  createdAt: string
 }
 
 export type Task = {

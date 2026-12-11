@@ -9,8 +9,11 @@ bumps ``cardver``. Rate limits are a fixed window per client address.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
+from collections.abc import AsyncIterator
+from typing import Any
 
 from a2human.persistence.db import redis_client
 
@@ -85,3 +88,24 @@ async def flush_redis() -> None:
     await redis_client().flushdb()
     # Give a subscriber loop a chance to notice a closed test.
     await asyncio.sleep(0)
+
+
+async def publish_agent_event(agent_id: str, payload: dict[str, Any]) -> None:
+    """Push a task assignment or control frame to a connected CS Personal Agent."""
+    await redis_client().publish(f"agent_ws:{agent_id}", json.dumps(payload, ensure_ascii=False))
+
+
+async def subscribe_agent_events(agent_id: str) -> AsyncIterator[str]:
+    """Yield raw JSON event frames published for a connected CS Personal Agent."""
+    redis = redis_client()
+    pubsub = redis.pubsub()
+    await pubsub.subscribe(f"agent_ws:{agent_id}")
+    try:
+        while True:
+            message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+            if message and message.get("type") == "message" and isinstance(message.get("data"), str):
+                yield message["data"]
+            await asyncio.sleep(0)
+    finally:
+        await pubsub.unsubscribe(f"agent_ws:{agent_id}")
+        await pubsub.aclose()

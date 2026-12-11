@@ -33,8 +33,23 @@ services:
       REDIS_URL: redis://redis:6379/0
       WEB_CONCURRENCY: "4"
       A2HUMAN_API_ORIGIN: http://127.0.0.1:3848
+      A2HUMAN_ORG_RECONCILER: "0"
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+
+  org-worker:
+    build: .
+    command: ["python", "-m", "a2human.org.worker"]
+    environment:
+      DATABASE_URL: postgresql+asyncpg://a2human:a2human@postgres:5432/a2human
+      REDIS_URL: redis://redis:6379/0
+      A2HUMAN_RECONCILER_INTERVAL_SEC: "3.0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    restart: unless-stopped

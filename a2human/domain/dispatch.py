@@ -20,11 +20,28 @@ def _has_skill(agent: dict[str, Any], skill: str) -> bool:
     return any(item.get("name") == skill for item in agent.get("skills") or [])
 
 
-def _candidates(store: dict[str, Any], skill: str) -> list[dict[str, Any]]:
+def _node_type(agent: dict[str, Any]) -> str:
+    if isinstance(agent.get("nodeType"), str):
+        return agent["nodeType"]
+    return "human_bs" if agent.get("human") else "agent_cs"
+
+
+def _candidates(
+    store: dict[str, Any],
+    skill: str,
+    node_types: set[str] | None = None,
+    exclude_ids: set[str] | None = None,
+) -> list[dict[str, Any]]:
+    allowed = node_types or {"human_bs", "agent_cs"}
+    excluded = exclude_ids or set()
     return [
         agent
         for agent in store["agents"]
-        if agent.get("human") and agent.get("available") and _has_skill(agent, skill)
+        if agent["id"] not in excluded
+        and (agent.get("human") or agent.get("nodeType") == "agent_cs")
+        and _node_type(agent) in allowed
+        and agent.get("available")
+        and _has_skill(agent, skill)
     ]
 
 
@@ -54,10 +71,12 @@ def route_dispatch(
     caller_name: str,
     agent_id: str | None,
     choose: Callable[[list[dict[str, Any]]], dict[str, Any]] | None = None,
+    node_types: set[str] | None = None,
+    exclude_ids: set[str] | None = None,
 ) -> dict[str, Any]:
     if not skill:
         fail(wire("dispatch.skill"), -32602)
-    people = _candidates(store, skill)
+    people = _candidates(store, skill, node_types=node_types, exclude_ids=exclude_ids)
     if agent_id:
         chosen = next((agent for agent in people if agent["id"] == agent_id), None)
         if not chosen:
@@ -74,5 +93,13 @@ def route_dispatch(
     tied = sorted((agent for agent in people if counts[agent["id"]] == least), key=lambda agent: agent["id"])
     if len(tied) == 1:
         return tied[0]
+    weights = {
+        agent["id"]: float((agent.get("capabilityWeights") or {}).get(skill, 0.0))
+        for agent in tied
+    }
+    best_weight = max(weights.values())
+    top = [agent for agent in tied if weights[agent["id"]] == best_weight]
+    if len(top) == 1:
+        return top[0]
     pick = choose or default_choose
-    return pick(tied)
+    return pick(top)

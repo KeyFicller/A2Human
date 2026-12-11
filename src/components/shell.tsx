@@ -35,11 +35,12 @@ function LocaleSwitch() {
 function Header() {
   const pathname = useAppPath()
   const { agent, ready, identity } = useAgent()
-  const { t } = useLocale()
+  const { locale, t } = useLocale()
   const links = [
     // One browser holds one card. Once it exists, this page edits it, so the link says so.
     { href: "/publish", label: ready && agent ? t.nav.edit : t.nav.publish },
     { href: "/agents", label: t.nav.duty },
+    { href: "/org", label: locale === "zh" ? "组织网络" : "Org Swarm" },
     { href: "/me", label: t.nav.mine },
   ]
 
