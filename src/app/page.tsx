@@ -19,12 +19,12 @@ export default function HomePage() {
   const [error, setError] = useState<string | null>(null)
   const origin = useApiOrigin()
   const { agent: me, ready } = useAgent()
-  const { t, error: showError } = useText()
+  const { locale, t, error: showError } = useText()
 
   useEffect(() => {
     let alive = true
     const load = () => {
-      api<Agent[]>("/api/agents")
+      api<Agent[]>("/api/org/roster")
         .then((next) => {
           if (!alive) return
           setAgents(next)
@@ -54,10 +54,13 @@ export default function HomePage() {
 
   return (
     <div>
-      <p className="font-mono text-[11px] tracking-[0.22em] text-stamp">A2HUMAN</p>
+      <p className="font-mono text-[11px] tracking-[0.22em] text-stamp">A2HUMAN ORG</p>
       <h1 className="mt-4 max-w-xl font-serif text-5xl leading-[1.05] tracking-tight md:text-7xl">{t.home.title}</h1>
       <p className="mt-6 max-w-xl text-lg leading-8">{t.home.lead}</p>
       <div className="mt-8 flex flex-col gap-3 sm:flex-row">
+        <AppLink href="/org" className={cn(buttonVariants({ size: "lg" }), "h-11 px-5")}>
+          {locale === "zh" ? "进入组织控制台" : "Open Org Console"}
+        </AppLink>
         {me?.available ? (
           // Already on duty: this is a way to your card, not a switch. Clocking off lives on the card page.
           <AppLink href="/me" className={cn(buttonVariants({ size: "lg", variant: "outline" }), "h-11 gap-2 bg-paper px-5")}>
@@ -65,7 +68,7 @@ export default function HomePage() {
             {t.home.onDutyNow}
           </AppLink>
         ) : (
-          <AppLink href={published ? "/me" : "/publish"} className={cn(buttonVariants({ size: "lg" }), "h-11 px-5")}>
+          <AppLink href={published ? "/me" : "/publish"} className={cn(buttonVariants({ size: "lg", variant: "outline" }), "h-11 bg-paper px-5")}>
             {published ? t.home.goOnDuty : t.home.publish}
           </AppLink>
         )}

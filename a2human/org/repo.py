@@ -87,7 +87,7 @@ async def reap_stale_cs_nodes_sql(
         .returning(AgentRow.id)
     )
     rows = (await session.exec(stmt)).all()
-    return [str(r[0] if isinstance(r, tuple) else r) for r in rows]
+    return [str(r[0]) if hasattr(r, "__getitem__") and not isinstance(r, str) else str(r) for r in rows]
 
 
 async def update_node_capability_sql(

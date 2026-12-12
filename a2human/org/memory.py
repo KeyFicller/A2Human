@@ -165,6 +165,16 @@ def search_memories(
         emb = item.get("embedding") or embed_text(content)
         vec_sim = cosine_similarity(query_vec, emb)
         lex_sim = lexical_overlap_score(query, content)
+        # Also compare against the Goal line alone so long consensus text doesn't dilute repeat-goal recall
+        first_line = content.splitlines()[0] if content else ""
+        if first_line.startswith("Goal:"):
+            goal_part = first_line[len("Goal:"):].strip()
+            goal_sim = max(
+                cosine_similarity(query_vec, embed_text(goal_part)),
+                lexical_overlap_score(query, goal_part),
+            )
+            vec_sim = max(vec_sim, goal_sim)
+            lex_sim = max(lex_sim, lexical_overlap_score(query, goal_part))
         hybrid_sim = max(vec_sim, 0.6 * vec_sim + 0.4 * lex_sim)
         if hybrid_sim >= min_score:
             candidates.append({
@@ -263,8 +273,9 @@ def distill_procedural_memory(
     avg_score: float | None,
     org_id: str = "default",
     now: datetime | None = None,
+    approved: bool = False,
 ) -> dict[str, Any]:
-    """Store a proven DAG execution template as procedural memory for future Memory-Guided Planning."""
+    """Store a proven DAG execution template as procedural memory (requires approval before auto-reuse)."""
     current = now or _now_utc()
     clean_goal, _ = redact_pii(goal.strip())
     template_steps = [
@@ -289,6 +300,7 @@ def distill_procedural_memory(
             "runId": run_id,
             "avgScore": avg_score,
             "templateSteps": template_steps,
+            "approved": approved,
         },
         "importance": round(min(1.0, max(0.5, (avg_score or 4.0) / 5.0)), 3),
         "accessCount": 0,

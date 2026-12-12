@@ -37,10 +37,10 @@ function Header() {
   const { agent, ready, identity } = useAgent()
   const { locale, t } = useLocale()
   const links = [
+    { href: "/org", label: locale === "zh" ? "组织控制台" : "Org Console" },
+    { href: "/agents", label: t.nav.duty },
     // One browser holds one card. Once it exists, this page edits it, so the link says so.
     { href: "/publish", label: ready && agent ? t.nav.edit : t.nav.publish },
-    { href: "/agents", label: t.nav.duty },
-    { href: "/org", label: locale === "zh" ? "组织网络" : "Org Swarm" },
     { href: "/me", label: t.nav.mine },
   ]
 

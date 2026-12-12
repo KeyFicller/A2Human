@@ -35,10 +35,10 @@ async def _loop() -> None:
     pubsub = None
     try:
         pubsub = redis_client().pubsub()
-        await pubsub.psubscribe("task:*")
+        await pubsub.psubscribe("task:*", "org:wakeup")
         while True:
             try:
-                # Wake up immediately on any task delivery event, or tick after interval
+                # Wake up immediately on any task delivery or CS disconnect event, or tick after interval
                 await pubsub.get_message(ignore_subscribe_messages=True, timeout=interval)
                 await reconcile_active_runs()
             except asyncio.CancelledError:
@@ -48,7 +48,7 @@ async def _loop() -> None:
     finally:
         if pubsub is not None:
             with contextlib.suppress(Exception):
-                await pubsub.punsubscribe("task:*")
+                await pubsub.punsubscribe("task:*", "org:wakeup")
                 await pubsub.aclose()
 
 

@@ -37,10 +37,13 @@ from a2human.org.memory import (
 from a2human.org.planner import (
     aggregate_results,
     build_handoff_brief,
+    parse_structured_artifact,
     plan_dag,
     validate_dag,
     verify_and_repair_plan,
 )
+from a2human.org.policy import build_audit_dossier, evaluate_policy
+from a2human.org.tracing import build_trace_report, make_span
 
 
 @dataclass
@@ -158,19 +161,21 @@ def eval_temporal_fact_succession() -> TrajectoryResult:
 
 def eval_memory_containment_hit() -> TrajectoryResult:
     store = _seed_hybrid_org()
+    goal = "Summarize quarterly onboarding FAQ for new engineers"
     m, _ = distill_memory(
         run_id="eval-run-5",
-        goal="Standard deployment freeze window before holiday release",
-        final_output="Freeze all non-critical deploys 48h before holiday release.",
+        goal=goal,
+        final_output="All new engineers complete security orientation in week 1.",
         participants=[{"nodeId": "h1", "nodeType": "human_bs", "skill": "risk_review"}],
         avg_score=5.0,
     )
-    hits = search_memories([m], "Standard deployment freeze window before holiday release")
-    # Simulate high-confidence organizational memory hit
-    if hits:
-        hits[0]["similarity"] = max(hits[0]["similarity"], 0.90)
-    plan = asyncio.run(plan_dag("eval-run-6", "Standard deployment freeze window before holiday release", store["agents"], memory_hits=hits))
-    ok = plan["containedByMemory"] is True and len(plan["subtasks"]) == 0
+    hits = search_memories([m], goal)
+    plan = asyncio.run(plan_dag("eval-run-6", goal, store["agents"], memory_hits=hits))
+    ok = (
+        plan["containedByMemory"] is True
+        and len(plan["subtasks"]) == 0
+        and plan["memoryDecision"]["containmentOutcome"] == "contained"
+    )
     return TrajectoryResult("memory_containment_hit", ok, f"contained={plan['containedByMemory']}, subtasks={len(plan['subtasks'])}")
 
 
@@ -310,24 +315,31 @@ def eval_hybrid_rrf_and_consolidation() -> TrajectoryResult:
 
 def eval_procedural_planning_and_plan_repair() -> TrajectoryResult:
     store = _seed_hybrid_org()
+    goal = "Summarize weekly sprint retrospective notes"
     proc = distill_procedural_memory(
         run_id="eval-p1",
-        goal="Deploy payment hotfix",
+        goal=goal,
         subtasks=[
             {"stageIndex": 0, "skill": "code_review", "nodeType": "agent_cs", "dependsOn": []},
             {"stageIndex": 1, "skill": "risk_review", "nodeType": "human_bs", "dependsOn": [0]},
         ],
         avg_score=5.0,
+        approved=False,
     )
-    proc_hits = search_memories([proc], "Deploy payment hotfix", memory_types={"procedural"})
-    plan = asyncio.run(plan_dag("eval-p2", "Deploy payment hotfix", store["agents"], memory_hits=[], procedural_hits=proc_hits))
+    proc_hits_unapproved = search_memories([proc], goal, memory_types={"procedural"})
+    plan_blocked = asyncio.run(plan_dag("eval-p2a", goal, store["agents"], memory_hits=[], procedural_hits=proc_hits_unapproved))
+
+    proc["provenance"]["approved"] = True
+    proc_hits_approved = search_memories([proc], goal, memory_types={"procedural"})
+    plan = asyncio.run(plan_dag("eval-p2b", goal, store["agents"], memory_hits=[], procedural_hits=proc_hits_approved))
     repaired, report = verify_and_repair_plan(
         [{"skill": "nonexistent_code_checker", "brief": "Inspect local PR diffs", "preferredNodeType": "agent_cs", "dependsOn": []}],
         [{"skill": "code_review", "description": "Inspect local PR diffs", "nodeTypes": ["agent_cs"]}],
         run_id="eval-p3",
     )
     ok = (
-        plan["plannedFromProceduralMemory"] == proc["id"]
+        plan_blocked["memoryDecision"]["proceduralOutcome"] == "skipped_unapproved_template"
+        and plan["plannedFromProceduralMemory"] == proc["id"]
         and plan["criticalPathSeconds"] == 90
         and len(repaired) == 1
         and repaired[0]["skill"] == "code_review"
@@ -336,8 +348,40 @@ def eval_procedural_planning_and_plan_repair() -> TrajectoryResult:
     return TrajectoryResult(
         "procedural_planning_and_plan_repair",
         ok,
-        f"reusedProcedural={plan['plannedFromProceduralMemory'] == proc['id']}, criticalPath={plan['criticalPathSeconds']}s, repaired={repaired[0]['skill']}",
+        f"unapprovedBlocked={plan_blocked['plannedFromProceduralMemory'] is None}, reusedApproved={plan['plannedFromProceduralMemory'] == proc['id']}, repaired={repaired[0]['skill']}",
     )
+
+
+def eval_policy_as_code_and_audit_hash() -> TrajectoryResult:
+    store = _seed_hybrid_org()
+    goal = "Approve production payment rollout"
+    plan = asyncio.run(
+        plan_dag(
+            "eval-pol-1",
+            goal,
+            store["agents"],
+            memory_hits=[{"id": "m1", "content": f"Goal: {goal}\nConsensus: OK", "similarity": 1.0}],
+        )
+    )
+    dossier = build_audit_dossier({"id": "eval-pol-1", "orgId": "default", "goal": goal, "status": "completed", "dagPlan": plan})
+    ok = (
+        plan["containedByMemory"] is False
+        and plan["memoryDecision"]["containmentOutcome"] == "blocked_by_high_risk_policy"
+        and evaluate_policy(goal)["riskTier"] == "high"
+        and dossier["integrityHash"].startswith("sha256:")
+    )
+    return TrajectoryResult("policy_as_code_and_audit_hash", ok, f"risk={plan['policyDecision']['riskTier']}, outcome={plan['memoryDecision']['containmentOutcome']}")
+
+
+def eval_structured_contract_and_span_trace() -> TrajectoryResult:
+    p = parse_structured_artifact('{"verdict":"reject","riskLevel":"high","evidence":["migration lock"]}')
+    spans = [
+        make_span("eval-tr-1", "org.memory.retrieve", 100, 115),
+        make_span("eval-tr-1", "org.fanin.aggregate", 115, 215),
+    ]
+    tr = build_trace_report({"id": "eval-tr-1", "orgId": "default", "status": "completed", "dagPlan": {"spans": spans}})
+    ok = p["structured"] is True and p["verdict"] == "reject" and tr["totalTrackedSpanMs"] == 115 and tr["spanCount"] == 2
+    return TrajectoryResult("structured_contract_and_span_trace", ok, f"verdict={p['verdict']}, spanMs={tr['totalTrackedSpanMs']}")
 
 
 TRAJECTORIES: list[Callable[[], TrajectoryResult]] = [
@@ -356,6 +400,8 @@ TRAJECTORIES: list[Callable[[], TrajectoryResult]] = [
     eval_prometheus_metrics_exposition,
     eval_hybrid_rrf_and_consolidation,
     eval_procedural_planning_and_plan_repair,
+    eval_policy_as_code_and_audit_hash,
+    eval_structured_contract_and_span_trace,
 ]
 
 

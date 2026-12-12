@@ -11,7 +11,7 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from a2human.domain.rules import DomainError, register_cs_agent, set_cs_heartbeat, submit_artifact
 from a2human.org.guardrails import authorize_request
-from a2human.persistence.bus import notify, subscribe_agent_events
+from a2human.persistence.bus import notify, publish_reconciler_wakeup, subscribe_agent_events
 from a2human.persistence.store import update_store
 
 router = APIRouter()
@@ -97,3 +97,4 @@ async def cs_agent_relay(websocket: WebSocket) -> None:
         if agent_id:
             with contextlib.suppress(Exception):
                 await update_store(lambda store: set_cs_heartbeat(store, agent_id, False))
+                await publish_reconciler_wakeup(f"cs_disconnect:{agent_id}")

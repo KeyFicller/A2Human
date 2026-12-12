@@ -21,10 +21,13 @@ from a2human.org.memory import (
 from a2human.org.planner import (
     aggregate_results,
     build_handoff_brief,
+    parse_structured_artifact,
     plan_dag,
     validate_dag,
     verify_and_repair_plan,
 )
+from a2human.org.policy import build_audit_dossier, enforce_policy_on_dag, evaluate_policy
+from a2human.org.tracing import build_trace_report, make_span
 
 
 def test_memory_distillation_supersedes_old_consensus() -> None:
@@ -287,17 +290,18 @@ def test_advanced_memory_rrf_decay_consolidation_and_procedural_planning() -> No
     assert consolidated[0]["memoryType"] == "semantic"
     assert set(archived) == {stale_mem["id"], fresh_mem["id"]}
 
-    # 3. Procedural Memory -> Memory-Guided Planning
+    # 3. Procedural Memory Approval Gate -> unapproved skipped, approved reused
     proc = distill_procedural_memory(
         run_id="r-proc",
-        goal="Release payment hotfix safely",
+        goal="Summarize Q3 engineering handbook updates",
         subtasks=[
             {"stageIndex": 0, "skill": "code_review", "nodeType": "agent_cs", "dependsOn": []},
             {"stageIndex": 1, "skill": "risk_review", "nodeType": "human_bs", "dependsOn": [0]},
         ],
         avg_score=5.0,
+        approved=False,
     )
-    proc_hits = search_memories([proc], "Release payment hotfix safely", memory_types={"procedural"})
+    proc_hits = search_memories([proc], "Summarize Q3 engineering handbook updates", memory_types={"procedural"})
     assert len(proc_hits) == 1
 
     store = {"agents": [], "tasks": [], "messages": []}
@@ -311,10 +315,20 @@ def test_advanced_memory_rrf_decay_consolidation_and_procedural_planning() -> No
         {"name": "Code Bot", "bio": "Code", "skills": [{"name": "code_review", "description": "Inspect code diffs"}]},
     )
 
+    plan_unapproved = asyncio.run(
+        plan_dag("run-unapproved", "Summarize Q3 engineering handbook updates", store["agents"], memory_hits=[], procedural_hits=proc_hits)
+    )
+    assert plan_unapproved["plannedFromProceduralMemory"] is None
+    assert plan_unapproved["memoryDecision"]["proceduralOutcome"] == "skipped_unapproved_template"
+
+    # Promote template -> now reused
+    proc["provenance"]["approved"] = True
+    proc_hits_approved = search_memories([proc], "Summarize Q3 engineering handbook updates", memory_types={"procedural"})
     plan = asyncio.run(
-        plan_dag("run-guided", "Release payment hotfix safely", store["agents"], memory_hits=[], procedural_hits=proc_hits)
+        plan_dag("run-guided", "Summarize Q3 engineering handbook updates", store["agents"], memory_hits=[], procedural_hits=proc_hits_approved)
     )
     assert plan["plannedFromProceduralMemory"] == proc["id"]
+    assert plan["memoryDecision"]["proceduralOutcome"] == "reused"
     assert plan["criticalPathSeconds"] == 90  # 30s CS + 60s BS along critical path
 
     # 4. Plan-Verify-Repair Critic: repairs hallucinated skill + failure-aware handoff
@@ -329,3 +343,121 @@ def test_advanced_memory_rrf_decay_consolidation_and_procedural_planning() -> No
 
     handoff = build_handoff_brief("Final sign-off", [], failed_upstream=[{"stageIndex": 0, "skill": "code_review"}])
     assert "UPSTREAM_TIMEOUT:code_review" in handoff
+
+
+def test_sla_clamping_and_long_consensus_goal_recall() -> None:
+    clamped, _ = verify_and_repair_plan(
+        [
+            {"skill": "code_review", "brief": "Code", "preferredNodeType": "agent_cs", "slaSeconds": 1800, "dependsOn": []},
+            {"skill": "risk_review", "brief": "Risk", "preferredNodeType": "human_bs", "slaSeconds": 86400, "dependsOn": [0]},
+        ],
+        [
+            {"skill": "code_review", "description": "Code", "nodeTypes": ["agent_cs"]},
+            {"skill": "risk_review", "description": "Risk", "nodeTypes": ["human_bs"]},
+        ],
+        run_id="run-clamp",
+    )
+    assert clamped[0]["slaSeconds"] == 60
+    assert clamped[1]["slaSeconds"] == 180
+
+    # Long consensus text should not dilute exact repeat-goal similarity below containment threshold (0.82)
+    mem, _ = distill_memory(
+        run_id="r-long",
+        goal="Approve Q4 billing v2 rollout and verify rollback readiness",
+        final_output=" ".join(["Detailed verification notes about database migration, shard rebalancing, and canary telemetry."] * 6),
+        participants=[],
+        avg_score=5.0,
+    )
+    hits = search_memories([mem], "Approve Q4 billing v2 rollout and verify rollback readiness")
+    assert len(hits) == 1
+    assert hits[0]["similarity"] >= 0.82
+
+
+def test_policy_as_code_blocks_high_risk_containment_and_builds_audit_dossier() -> None:
+    store = {"agents": [], "tasks": [], "messages": []}
+    human = publish_agent(
+        store,
+        {"name": "Maya Lead", "bio": "Risk", "skills": [{"name": "risk_review", "description": "Risk"}]},
+    )
+    set_availability(store, human["id"], True)
+    register_cs_agent(
+        store,
+        {"name": "Code Bot", "bio": "Code", "skills": [{"name": "code_review", "description": "Code"}]},
+    )
+
+    # High-risk goal with similarity=1.0 memory hit MUST NOT short-circuit human sign-off
+    plan = asyncio.run(
+        plan_dag(
+            "run-policy",
+            "Approve production payment rollout",
+            store["agents"],
+            memory_hits=[{"id": "m-exact", "content": "Goal: Approve production payment rollout\nConsensus: OK", "similarity": 1.0}],
+        )
+    )
+    assert plan["containedByMemory"] is False
+    assert plan["policyDecision"]["riskTier"] == "high"
+    assert plan["memoryDecision"]["containmentOutcome"] == "blocked_by_high_risk_policy"
+    assert any(st["preferredNodeType"] == "human_bs" for st in plan["subtasks"])
+
+    # Enforce policy injects BS sign-off even if raw plan only had CS
+    enforced, actions = enforce_policy_on_dag(
+        [{"index": 0, "skill": "code_review", "preferredNodeType": "agent_cs", "slaSeconds": 30, "dependsOn": []}],
+        evaluate_policy("Execute prod DB migration"),
+        [{"skill": "code_review", "nodeTypes": ["agent_cs"]}, {"skill": "risk_review", "nodeTypes": ["human_bs"]}],
+        "Execute prod DB migration",
+        "run-enforce",
+    )
+    assert len(enforced) == 2
+    assert enforced[1]["preferredNodeType"] == "human_bs"
+    assert any(a.startswith("INJECTED_HUMAN_SIGNOFF:") for a in actions)
+
+    dossier = build_audit_dossier({
+        "id": "run-policy",
+        "orgId": "acme",
+        "goal": "Approve production payment rollout",
+        "status": "completed",
+        "dagPlan": plan,
+        "memoryHits": [{"id": "m-exact", "similarity": 1.0, "scope": "org"}],
+    })
+    dossier2 = build_audit_dossier({
+        "id": "run-policy",
+        "orgId": "acme",
+        "goal": "Approve production payment rollout",
+        "status": "completed",
+        "dagPlan": plan,
+        "memoryHits": [{"id": "m-exact", "similarity": 1, "scope": "org"}],
+    })
+    assert dossier["integrityHash"].startswith("sha256:")
+    # Stable across repeated exports and invariant to 1.0 vs 1 wire JSON normalization
+    assert dossier["integrityHash"] == dossier2["integrityHash"]
+    assert dossier["policyDecision"]["riskTier"] == "high"
+
+
+def test_structured_output_contract_and_span_trace_report() -> None:
+    parsed = parse_structured_artifact('{"verdict": "reject", "riskLevel": "high", "evidence": ["missing rollback test"]}')
+    assert parsed["structured"] is True
+    assert parsed["verdict"] == "reject"
+    assert parsed["riskLevel"] == "high"
+    assert parsed["hasEvidence"] is True
+
+    agg = asyncio.run(
+        aggregate_results(
+            "Verify release",
+            [
+                {"subtaskId": "s1", "nodeType": "agent_cs", "skill": "code_review", "artifact": '{"verdict":"approve","riskLevel":"low","evidence":["CI green"]}'},
+                {"subtaskId": "s2", "nodeType": "human_bs", "skill": "risk_review", "artifact": '{"verdict":"reject","riskLevel":"high","evidence":["Missing canary"]}'},
+            ],
+            memory_hits=[],
+        )
+    )
+    assert agg["conflictDetected"] is True
+
+    spans = [
+        make_span("t-1", "org.memory.retrieve", 1000, 1012, {"memoryHits": 2}),
+        make_span("t-1", "org.planner.plan_dag", 1012, 1312, {"usedTokens": 420}),
+    ]
+    report = build_trace_report({"id": "t-1", "orgId": "default", "status": "completed", "dagPlan": {"spans": spans}})
+    assert report["schemaVersion"] == "a2human.trace.v1"
+    assert report["spanCount"] == 2
+    assert report["totalTrackedSpanMs"] == 312
+    assert report["phaseBreakdownMs"]["org.planner.plan_dag"] == 300

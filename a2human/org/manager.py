@@ -23,8 +23,10 @@ from a2human.org.memory import (
     update_capability_weight,
 )
 from a2human.org.planner import aggregate_results, build_handoff_brief, plan_dag
+from a2human.org.policy import dispatch_webhook
 from a2human.org.repo import fetch_on_duty_nodes, reap_stale_cs_nodes_sql
-from a2human.persistence.bus import notify, publish_agent_event
+from a2human.org.tracing import make_span, now_ms
+from a2human.persistence.bus import notify, publish_agent_event, publish_org_run_event
 from a2human.persistence.db import redis_client, session_maker
 from a2human.persistence.models import OrgMemoryRow, OrgRunRow, OrgSubtaskRow
 from a2human.persistence.store import update_store
@@ -35,6 +37,21 @@ ORG_MANAGER_NAME = "Org Manager Agent"
 
 def _now_utc() -> datetime:
     return datetime.now(timezone.utc)
+
+
+async def _emit_run_push(
+    run_id: str,
+    webhook_url: str | None,
+    event_type: str,
+    payload: dict[str, Any],
+) -> None:
+    """Push lifecycle event to SSE subscribers (Redis) and optional external Webhook."""
+    try:
+        await publish_org_run_event(run_id, event_type, payload)
+    except Exception:
+        pass
+    if webhook_url:
+        await dispatch_webhook(webhook_url, event_type, payload)
 
 
 def _ensure_manager_agent(store: dict[str, Any]) -> dict[str, Any]:
@@ -133,6 +150,7 @@ def _run_row_to_dict(row: OrgRunRow, subtasks: list[OrgSubtaskRow] | None = None
                 "assignedNodeId": st.assigned_node_id,
                 "nodeType": st.node_type,
                 "skill": st.skill,
+                "brief": st.brief,
                 "stageIndex": st.stage_index,
                 "dependsOn": st.depends_on or [],
                 "status": st.status,
@@ -160,12 +178,14 @@ async def start_org_run(
     requested_skills: list[str] | None = None,
     org_id: str = "default",
     max_tokens: int = 8000,
+    webhook_url: str | None = None,
 ) -> dict[str, Any]:
     """Start a new multi-stage 1-to-Many organizational run scoped by tenant ``org_id``."""
     run_id = str(uuid.uuid4())
     now = _now_utc()
     budget = TokenBudget(max_tokens=max_tokens)
 
+    t_mem = now_ms()
     async with session_maker()() as session:
         active_memories = await _load_active_memories(session, org_id=org_id)
         snapshot_agents = await fetch_on_duty_nodes(session)
@@ -187,6 +207,14 @@ async def start_org_run(
         org_id=org_id,
         memory_types={"procedural"},
     )
+    spans: list[dict[str, Any]] = [
+        make_span(
+            run_id,
+            "org.memory.retrieve",
+            t_mem,
+            attributes={"memoryHits": len(memory_hits), "proceduralHits": len(procedural_hits), "onDutyNodes": len(snapshot_agents)},
+        )
+    ]
 
     # Reinforce access_count on retrieved memories
     hit_ids = [m["id"] for m in (memory_hits[:2] + procedural_hits[:1])]
@@ -199,6 +227,7 @@ async def start_org_run(
                     session.add(mrow)
             await session.commit()
 
+    t_plan = now_ms()
     plan = await plan_dag(
         run_id,
         goal,
@@ -208,7 +237,23 @@ async def start_org_run(
         procedural_hits=procedural_hits,
         budget=budget,
     )
+    spans.append(
+        make_span(
+            run_id,
+            "org.planner.plan_dag",
+            t_plan,
+            attributes={
+                "containedByMemory": bool(plan.get("containedByMemory")),
+                "riskTier": (plan.get("policyDecision") or {}).get("riskTier"),
+                "subtasksPlanned": len(plan.get("subtasks") or []),
+                "usedTokens": budget.used_tokens,
+            },
+        )
+    )
+    plan["spans"] = spans
     plan["tokenBudget"] = budget.to_dict()
+    if webhook_url:
+        plan["webhookUrl"] = webhook_url
 
     # Fast path: answered directly by organizational shared memory (Containment Hit)
     if plan["containedByMemory"]:
@@ -226,7 +271,10 @@ async def start_org_run(
             caller_id=caller_id,
             status="completed",
             dag_plan=plan,
-            memory_hits=[{"id": m["id"], "similarity": m["similarity"], "scope": m["scope"]} for m in memory_hits],
+            memory_hits=[
+                {"id": m["id"], "similarity": m["similarity"], "scope": m["scope"], "snippet": str(m.get("content", ""))[:240]}
+                for m in memory_hits
+            ],
             final_output=plan["directAnswer"],
             created_at=now,
             updated_at=now,
@@ -235,6 +283,12 @@ async def start_org_run(
             session.add(run_row)
             await session.commit()
         emit_audit_event("org.run.memory_contained", orgId=org_id, runId=run_id, callerId=caller_id)
+        await _emit_run_push(
+            run_id,
+            webhook_url,
+            "run.completed",
+            {"runId": run_id, "orgId": org_id, "status": "completed", "goal": goal, "memoryContained": True, "finalOutput": plan["directAnswer"]},
+        )
         return _run_row_to_dict(run_row, subtasks=[])
 
     # Dispatch Stage 0 subtasks (dependsOn == []); keep downstream subtasks as status="blocked"
@@ -305,7 +359,10 @@ async def start_org_run(
         caller_id=caller_id,
         status="dispatching" if stage_entries else "dead_letter",
         dag_plan=plan,
-        memory_hits=[{"id": m["id"], "similarity": m["similarity"], "scope": m["scope"]} for m in memory_hits],
+        memory_hits=[
+            {"id": m["id"], "similarity": m["similarity"], "scope": m["scope"], "snippet": str(m.get("content", ""))[:240]}
+            for m in memory_hits
+        ],
         final_output=None if stage_entries else "[DEAD_LETTER] No on-duty nodes available for requested skills.",
         created_at=now,
         updated_at=now,
@@ -342,11 +399,13 @@ async def start_org_run(
     if active_task_ids:
         await notify(active_task_ids, True)
 
-    emit_audit_event(
-        "org.run.started" if stage_entries else "org.run.dead_letter",
-        orgId=org_id,
-        runId=run_id,
-        subtasks=len(stage_entries),
+    event_name = "org.run.started" if stage_entries else "org.run.dead_letter"
+    emit_audit_event(event_name, orgId=org_id, runId=run_id, subtasks=len(stage_entries))
+    await _emit_run_push(
+        run_id,
+        webhook_url,
+        "run.started" if stage_entries else "run.dead_letter",
+        {"runId": run_id, "orgId": org_id, "status": run_row.status, "goal": goal, "subtasks": len(stage_entries)},
     )
     return _run_row_to_dict(run_row, subtasks=subtask_rows)
 
@@ -386,12 +445,14 @@ async def _advance_org_run_locked(run_id: str, max_reroutes: int = 2) -> dict[st
         k: list(v) for k, v in (plan_copy.get("failedNodes") or {}).items() if isinstance(v, list)
     }
     cs_pushes: list[tuple[str, dict[str, Any]]] = []
+    reroute_events: list[dict[str, Any]] = []
     delivered_by_stage: dict[int, dict[str, Any]] = {}
 
     def _sync_reroute_and_unlock(store: dict[str, Any]) -> None:
         tasks_by_id = {t["id"]: t for t in store["tasks"]}
+        agents_by_id = {a["id"]: a for a in store["agents"]}
 
-        # 1. Sync delivered artifacts & anti-ping-pong SLA rerouting
+        # 1. Sync delivered artifacts & instant/SLA anti-ping-pong rerouting
         for st in subtasks:
             if st.status == "blocked":
                 continue
@@ -411,7 +472,10 @@ async def _advance_org_run_locked(run_id: str, max_reroutes: int = 2) -> dict[st
                 }
                 continue
 
-            if st.status == "working" and st.sla_deadline and now >= st.sla_deadline:
+            assigned_agent = agents_by_id.get(st.assigned_node_id) if st.assigned_node_id else None
+            node_offline = assigned_agent is not None and not assigned_agent.get("available")
+            sla_expired = bool(st.sla_deadline and now >= st.sla_deadline)
+            if st.status == "working" and (node_offline or sla_expired):
                 failed_list = failed_nodes_map.setdefault(st.id, [])
                 if st.assigned_node_id and st.assigned_node_id not in failed_list:
                     failed_list.append(st.assigned_node_id)
@@ -428,6 +492,7 @@ async def _advance_org_run_locked(run_id: str, max_reroutes: int = 2) -> dict[st
                         st.status = "timed_out"
                         st.updated_at = now
                         continue
+                    prev_node_id = st.assigned_node_id
                     new_key = f"{st.idempotency_key}:r{st.reroute_count + 1}"
                     brief = task["brief"] if task else (st.brief or run_row.goal)
                     new_task = _create_market_task(store, replacement, st.skill, brief, run_id, new_key)
@@ -437,6 +502,15 @@ async def _advance_org_run_locked(run_id: str, max_reroutes: int = 2) -> dict[st
                     st.reroute_count += 1
                     st.sla_deadline = now + timedelta(seconds=30 if st.node_type == "agent_cs" else 60)
                     st.updated_at = now
+                    reroute_events.append({
+                        "runId": run_id,
+                        "subtaskId": st.id,
+                        "skill": st.skill,
+                        "reason": "node_offline" if node_offline else "sla_timeout",
+                        "fromNode": prev_node_id,
+                        "toNode": replacement["id"],
+                        "cancelledTaskId": task["id"] if task else None,
+                    })
                     if st.node_type == "agent_cs":
                         cs_pushes.append((
                             replacement["id"],
@@ -504,7 +578,20 @@ async def _advance_org_run_locked(run_id: str, max_reroutes: int = 2) -> dict[st
                     },
                 ))
 
+    t_sync = now_ms()
     await update_store(_sync_reroute_and_unlock)
+    spans_list: list[dict[str, Any]] = list(plan_copy.get("spans") or [])
+    webhook_url = plan_copy.get("webhookUrl") if isinstance(plan_copy.get("webhookUrl"), str) else None
+    for ev in reroute_events:
+        emit_audit_event("org.subtask.rerouted", **ev)
+        await _emit_run_push(run_id, webhook_url, "subtask.rerouted", ev)
+        spans_list.append(make_span(run_id, "org.subtask.reroute", t_sync, attributes=ev))
+        if ev.get("fromNode") and ev.get("cancelledTaskId"):
+            await publish_agent_event(
+                ev["fromNode"],
+                {"type": "task.cancel", "runId": run_id, "taskId": ev["cancelledTaskId"], "reason": ev["reason"]},
+            )
+    plan_copy["spans"] = spans_list
     for node_id, payload in cs_pushes:
         await publish_agent_event(node_id, payload)
 
@@ -526,7 +613,31 @@ async def _advance_org_run_locked(run_id: str, max_reroutes: int = 2) -> dict[st
         max_tokens=int(raw_budget.get("maxTokens", 8000)),
         used_tokens=int(raw_budget.get("usedTokens", 0)),
     )
-    agg = await aggregate_results(run_row.goal, subtask_results, run_row.memory_hits or [], budget=budget)
+    t_fanin = now_ms()
+    if not subtask_results:
+        agg: dict[str, Any] = {
+            "finalOutput": "[DEAD_LETTER] All subtasks timed out or failed within SLA.",
+            "conflictDetected": False,
+            "injectionDetected": False,
+            "piiRedacted": 0,
+            "scores": {},
+        }
+    else:
+        agg = await aggregate_results(run_row.goal, subtask_results, run_row.memory_hits or [], budget=budget)
+        spans_list.append(
+            make_span(
+                run_id,
+                "org.fanin.aggregate",
+                t_fanin,
+                attributes={
+                    "deliveredCount": len(subtask_results),
+                    "conflictDetected": bool(agg.get("conflictDetected")),
+                    "injectionDetected": bool(agg.get("injectionDetected")),
+                    "usedTokens": budget.used_tokens,
+                },
+            )
+        )
+        plan_copy["spans"] = spans_list
     plan_copy["tokenBudget"] = budget.to_dict()
     conflict_detected = bool(agg.get("conflictDetected"))
     injection_detected = bool(agg.get("injectionDetected"))
@@ -587,14 +698,29 @@ async def _advance_org_run_locked(run_id: str, max_reroutes: int = 2) -> dict[st
                     await session.merge(st)
                 await session.commit()
             await notify([arb_created["taskId"]], True)
+            await _emit_run_push(
+                run_id,
+                webhook_url,
+                "conflict.arbitration",
+                {"runId": run_id, "orgId": run_row.org_id, "status": "dispatching", "taskId": arb_created["taskId"], "goal": run_row.goal},
+            )
             return _run_row_to_dict(run_row, subtasks=subtasks)
 
     scores_map: dict[str, int] = agg.get("scores") or {}
 
+    def _normalize_score(raw: Any) -> int:
+        try:
+            val = float(raw)
+        except (TypeError, ValueError):
+            return 4
+        if val > 5:
+            val = val / 20.0
+        return max(1, min(5, int(round(val))))
+
     def _apply_scores(store: dict[str, Any]) -> None:
         agents_by_id = {a["id"]: a for a in store["agents"]}
         for item in subtask_results:
-            score_val = int(scores_map.get(item["subtaskId"], 4))
+            score_val = _normalize_score(scores_map.get(item["subtaskId"], 4))
             try:
                 score_task(store, item["taskId"], ORG_MANAGER_ID, score_val)
             except DomainError:
@@ -611,7 +737,7 @@ async def _advance_org_run_locked(run_id: str, max_reroutes: int = 2) -> dict[st
     if subtask_results:
         await update_store(_apply_scores)
 
-    numeric_scores = [int(scores_map.get(item["subtaskId"], 4)) for item in subtask_results]
+    numeric_scores = [_normalize_score(scores_map.get(item["subtaskId"], 4)) for item in subtask_results]
     avg_score = round(sum(numeric_scores) / len(numeric_scores), 2) if numeric_scores else None
     participants = [
         {"nodeId": item["assignedNodeId"], "nodeType": item["nodeType"], "skill": item["skill"]}
@@ -742,11 +868,26 @@ async def _advance_org_run_locked(run_id: str, max_reroutes: int = 2) -> dict[st
         injectionDetected=injection_detected,
         piiRedacted=pii_redacted,
     )
+    await _emit_run_push(
+        run_id,
+        webhook_url,
+        "run.dead_letter" if is_dead_letter else "run.completed",
+        {
+            "runId": run_id,
+            "orgId": run_row.org_id,
+            "status": run_row.status,
+            "goal": run_row.goal,
+            "finalOutput": run_row.final_output,
+            "durationMs": duration_ms,
+            "memoryDistilled": allow_distill,
+            "injectionDetected": injection_detected,
+        },
+    )
     return _run_row_to_dict(run_row, subtasks=subtasks)
 
 
 async def replay_dlq_run(run_id: str, org_id: str = "default") -> dict[str, Any]:
-    """Replay a dead-lettered OrgRun by resetting failed subtasks and re-entering dispatching."""
+    """Replay a dead-lettered OrgRun; re-plans DAG when original run had 0 subtasks (empty roster)."""
     now = _now_utc()
     async with session_maker()() as session:
         row = (
@@ -759,26 +900,86 @@ async def replay_dlq_run(run_id: str, org_id: str = "default") -> dict[str, Any]
         subtasks = list((await session.exec(select(OrgSubtaskRow).where(OrgSubtaskRow.run_id == run_id))).all())
         plan_copy = dict(row.dag_plan or {})
         replay_count = int(plan_copy.get("replayCount", 0)) + 1
-        plan_copy["replayCount"] = replay_count
-        plan_copy["failedNodes"] = {}
+
+        if not subtasks:
+            active_memories = await _load_active_memories(session, org_id=org_id)
+            snapshot_agents = await fetch_on_duty_nodes(session)
+            query_embedding = await embed_text_async(row.goal)
+            memory_hits = search_memories(
+                active_memories,
+                row.goal,
+                top_k=5,
+                query_embedding=query_embedding,
+                org_id=org_id,
+                memory_types={"semantic", "episodic"},
+            )
+            procedural_hits = search_memories(
+                active_memories,
+                row.goal,
+                top_k=3,
+                query_embedding=query_embedding,
+                org_id=org_id,
+                memory_types={"procedural"},
+            )
+            raw_budget = plan_copy.get("tokenBudget") or {}
+            budget = TokenBudget(
+                max_tokens=int(raw_budget.get("maxTokens", 8000)),
+                used_tokens=int(raw_budget.get("usedTokens", 0)),
+            )
+            replanned = await plan_dag(
+                run_id,
+                row.goal,
+                snapshot_agents,
+                memory_hits,
+                procedural_hits=procedural_hits,
+                budget=budget,
+            )
+            replanned["replayCount"] = replay_count
+            replanned["failedNodes"] = {}
+            replanned["tokenBudget"] = budget.to_dict()
+            plan_copy = replanned
+            for item in replanned.get("subtasks") or []:
+                st_row = OrgSubtaskRow(
+                    id=str(uuid.uuid4()),
+                    run_id=run_id,
+                    task_id=None,
+                    assigned_node_id=None,
+                    node_type=item.get("preferredNodeType") or "human_bs",
+                    skill=item["skill"],
+                    brief=item["brief"],
+                    stage_index=item["index"],
+                    depends_on=item.get("dependsOn") or [],
+                    status="blocked",
+                    idempotency_key=f"{run_id}:{item['index']}:{item['skill']}:replay{replay_count}",
+                    sla_deadline=None,
+                    reroute_count=0,
+                    created_at=now,
+                    updated_at=now,
+                )
+                session.add(st_row)
+                subtasks.append(st_row)
+        else:
+            plan_copy["replayCount"] = replay_count
+            plan_copy["failedNodes"] = {}
+            for st in subtasks:
+                if st.status != "delivered":
+                    st.status = "blocked"
+                    st.task_id = None
+                    st.assigned_node_id = None
+                    st.reroute_count = 0
+                    st.sla_deadline = None
+                    st.idempotency_key = f"{run_id}:{st.stage_index}:{st.skill}:replay{replay_count}"
+                    st.updated_at = now
+                    session.add(st)
+
         row.dag_plan = plan_copy
         row.status = "dispatching"
         row.final_output = None
         row.updated_at = now
-        for st in subtasks:
-            if st.status != "delivered":
-                st.status = "blocked"
-                st.task_id = None
-                st.assigned_node_id = None
-                st.reroute_count = 0
-                st.sla_deadline = None
-                st.idempotency_key = f"{run_id}:{st.stage_index}:{st.skill}:replay{replay_count}"
-                st.updated_at = now
-                session.add(st)
         session.add(row)
         await session.commit()
 
-    emit_audit_event("org.run.dlq_replayed", orgId=org_id, runId=run_id, replayCount=replay_count)
+    emit_audit_event("org.run.dlq_replayed", orgId=org_id, runId=run_id, replayCount=replay_count, subtasks=len(subtasks))
     return await advance_org_run(run_id)
 
 
@@ -819,6 +1020,59 @@ async def run_memory_consolidation(org_id: str = "default") -> dict[str, Any]:
     return {"createdSemantic": len(new_semantics), "archivedEpisodic": len(archived_ids)}
 
 
+async def approve_procedural_memory(
+    memory_id: str,
+    org_id: str = "default",
+    approver: str = "org-admin",
+) -> dict[str, Any]:
+    """Promote a procedural DAG template so the Planner is authorized to reuse it."""
+    now = _now_utc()
+    async with session_maker()() as session:
+        row = await session.get(OrgMemoryRow, memory_id)
+        if not row or row.org_id != org_id:
+            raise DomainError("org memory not found", 404)
+        if row.memory_type != "procedural":
+            raise DomainError("only procedural memories require approval", 400)
+        prov = dict(row.provenance or {})
+        prov["approved"] = True
+        prov["approvedBy"] = approver
+        prov["approvedAt"] = now.isoformat()
+        row.provenance = prov
+        session.add(row)
+        await session.commit()
+        result = _memory_row_to_dict(row)
+    result.pop("embedding", None)
+    emit_audit_event("org.memory.approved", orgId=org_id, memoryId=memory_id, approvedBy=approver)
+    return result
+
+
+async def invalidate_org_memory(
+    memory_id: str,
+    org_id: str = "default",
+    reason: str = "manual_invalidation",
+    actor: str = "org-admin",
+) -> dict[str, Any]:
+    """Explicitly expire a stale or overturned organizational memory (negative feedback loop)."""
+    now = _now_utc()
+    async with session_maker()() as session:
+        row = await session.get(OrgMemoryRow, memory_id)
+        if not row or row.org_id != org_id:
+            raise DomainError("org memory not found", 404)
+        prov = dict(row.provenance or {})
+        prov["invalidatedBy"] = actor
+        prov["invalidationReason"] = reason
+        prov["invalidatedAt"] = now.isoformat()
+        row.provenance = prov
+        row.valid_until = now
+        row.importance = round(max(0.1, float(row.importance) * 0.5), 3)
+        session.add(row)
+        await session.commit()
+        result = _memory_row_to_dict(row)
+    result.pop("embedding", None)
+    emit_audit_event("org.memory.invalidated", orgId=org_id, memoryId=memory_id, reason=reason, actor=actor)
+    return result
+
+
 async def reconcile_active_runs() -> int:
     """Scan all active org runs and reap stale CS Personal Agent heartbeats via targeted SQL."""
     async with session_maker()() as session:
@@ -830,6 +1084,7 @@ async def reconcile_active_runs() -> int:
     for row in rows:
         try:
             await advance_org_run(row.id)
-        except Exception:
+        except Exception as exc:
+            emit_audit_event("org.reconciler.error", runId=row.id, error=repr(exc))
             continue
     return len(rows)

@@ -34,6 +34,11 @@ services:
       WEB_CONCURRENCY: "4"
       A2HUMAN_API_ORIGIN: http://127.0.0.1:3848
       A2HUMAN_ORG_RECONCILER: "0"
+      ORG_LLM_BASE_URL: "${ORG_LLM_BASE_URL:-}"
+      ORG_LLM_API_KEY: "${ORG_LLM_API_KEY:-}"
+      ORG_LLM_MODEL: "${ORG_LLM_MODEL:-}"
+      ORG_EMBED_MODEL: "${ORG_EMBED_MODEL:-}"
+      A2HUMAN_ORG_API_KEYS: "${A2HUMAN_ORG_API_KEYS:-}"
     depends_on:
       postgres:
         condition: service_healthy
@@ -47,6 +52,11 @@ services:
       DATABASE_URL: postgresql+asyncpg://a2human:a2human@postgres:5432/a2human
       REDIS_URL: redis://redis:6379/0
       A2HUMAN_RECONCILER_INTERVAL_SEC: "3.0"
+      ORG_LLM_BASE_URL: "${ORG_LLM_BASE_URL:-}"
+      ORG_LLM_API_KEY: "${ORG_LLM_API_KEY:-}"
+      ORG_LLM_MODEL: "${ORG_LLM_MODEL:-}"
+      ORG_EMBED_MODEL: "${ORG_EMBED_MODEL:-}"
+      A2HUMAN_ORG_API_KEYS: "${A2HUMAN_ORG_API_KEYS:-}"
     depends_on:
       postgres:
         condition: service_healthy
