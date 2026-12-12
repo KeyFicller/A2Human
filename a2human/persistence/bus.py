@@ -9,8 +9,11 @@ bumps ``cardver``. Rate limits are a fixed window per client address.
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import time
+from collections.abc import AsyncIterator
+from typing import Any
 
 from a2human.persistence.db import redis_client
 
@@ -85,3 +88,53 @@ async def flush_redis() -> None:
     await redis_client().flushdb()
     # Give a subscriber loop a chance to notice a closed test.
     await asyncio.sleep(0)
+
+
+async def publish_agent_event(agent_id: str, payload: dict[str, Any]) -> None:
+    """Push a task assignment or control frame to a connected CS Personal Agent."""
+    await redis_client().publish(f"agent_ws:{agent_id}", json.dumps(payload, ensure_ascii=False))
+
+
+async def subscribe_agent_events(agent_id: str) -> AsyncIterator[str]:
+    """Yield raw JSON event frames published for a connected CS Personal Agent."""
+    redis = redis_client()
+    pubsub = redis.pubsub()
+    await pubsub.subscribe(f"agent_ws:{agent_id}")
+    try:
+        while True:
+            message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=1.0)
+            if message and message.get("type") == "message" and isinstance(message.get("data"), str):
+                yield message["data"]
+            await asyncio.sleep(0)
+    finally:
+        await pubsub.unsubscribe(f"agent_ws:{agent_id}")
+        await pubsub.aclose()
+
+
+async def publish_org_run_event(run_id: str, event_type: str, payload: dict[str, Any]) -> None:
+    """Publish a structured lifecycle event for SSE subscribers of an OrgRun."""
+    frame = json.dumps({"event": event_type, "data": payload}, ensure_ascii=False, default=str)
+    await redis_client().publish(f"org_run:{run_id}", frame)
+
+
+async def publish_reconciler_wakeup(reason: str) -> None:
+    """Immediately wake the standalone Org Manager reconciler (sub-100ms failover/unlock)."""
+    await redis_client().publish("org:wakeup", reason)
+
+
+async def subscribe_org_run_events(run_id: str, heartbeat_seconds: float = 10.0) -> AsyncIterator[str | None]:
+    """Yield raw JSON event strings for ``org_run:<run_id>``, or None on heartbeat timeout."""
+    redis = redis_client()
+    pubsub = redis.pubsub()
+    await pubsub.subscribe(f"org_run:{run_id}")
+    try:
+        while True:
+            message = await pubsub.get_message(ignore_subscribe_messages=True, timeout=heartbeat_seconds)
+            if message and message.get("type") == "message" and isinstance(message.get("data"), str):
+                yield message["data"]
+            else:
+                yield None
+            await asyncio.sleep(0)
+    finally:
+        await pubsub.unsubscribe(f"org_run:{run_id}")
+        await pubsub.aclose()

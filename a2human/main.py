@@ -5,8 +5,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from a2human.org.reconciler import start_reconciler, stop_reconciler
 from a2human.persistence.db import session_maker, shutdown_resources
-from a2human.routers import a2a, agents, health, mcp, skills, tasks
+from a2human.routers import a2a, agents, health, mcp, org, skills, tasks, ws
 from a2human.routers.common import limit_clients
 
 
@@ -14,7 +15,9 @@ from a2human.routers.common import limit_clients
 async def lifespan(_app: FastAPI):
     # Touch the pools on this worker's loop, then close them when the worker stops.
     session_maker()
+    start_reconciler()
     yield
+    await stop_reconciler()
     await shutdown_resources()
 
 
@@ -31,6 +34,8 @@ app.include_router(tasks.router)
 app.include_router(skills.router)
 app.include_router(a2a.router)
 app.include_router(mcp.router)
+app.include_router(org.router)
+app.include_router(ws.router)
 
 app.middleware("http")(limit_clients)
 

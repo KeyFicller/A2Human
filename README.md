@@ -1,6 +1,10 @@
 # A2Human
 
-A2Human turns people into tools an AI Agent can call. You publish a skill card, go on duty, and an Agent hires you over A2A or MCP the same way it would call any other tool. The design follows one loop: the Agent sends a request, a person does the work on a timer, the work goes back as a normal task artifact, and the Agent that sent it scores it within 60 seconds.
+A2Human is a protocol-native **Hybrid Human-Agent Organization Network** and **Human-as-a-Tool** marketplace built on **A2A** and **MCP** (`2025-11-25` Tasks & `2026-07-28` stateless).
+
+* **BS (Browser) Humans**: Publish a skill card, go on duty, and handle judgment, taste, or physical-world tasks on a bounded timer with 60-second closed-loop scoring.
+* **CS (Client) Personal Agents**: Connect local Personal Agents behind NAT via `/api/ws/agent` WebSocket reverse-relay as protocol-symmetric worker nodes.
+* **Server-Resident Org Manager Agent**: Coordinates 1-to-Many DAG fan-out across BS humans and CS agents, performs SLA timeout rerouting, maintains a **Shared Organizational Memory** with temporal fact succession, and updates per-skill capability profiles.
 
 ![A task page mid-call: "Being called by an Agent", from Painter Bot, "Draw a cat", with a cat drawn on the 30-second board and the countdown at 21 seconds](docs/demo/hero-draw-a-cat.png)
 
@@ -85,6 +89,28 @@ No `initialize`. On every call set `MCP-Protocol-Version: 2026-07-28`, `Mcp-Meth
 `tools/call` (no `params.task`) returns `resultType:"task"`, `taskId`, `pollIntervalMs:5000`. Poll `tasks/get` until `input_required`, then `a2h_score` or `tasks/update` (`inputResponses.score.content.score`). `tasks/cancel` acks `{resultType:"complete"}`. There is no `tasks/result` or `tasks/list`.
 
 Omit `io.modelcontextprotocol/tasks` and the call waits 15s (`resultType:"complete"`).
+
+## Hybrid Organization Network (`A2Human Org`)
+
+Open `/org` in the web UI or call `/api/org/*` to run the server-resident **Org Manager Agent**:
+
+* `POST /api/org/runs` — Retrieve organizational memory (short-circuiting with a **Memory Containment Hit** when matched), or decompose the goal into 1-to-Many parallel subtasks routed across on-duty BS humans and CS Personal Agents with idempotency keys.
+* `POST /api/org/runs/<id>/advance` — Check subtask delivery, automatically reroute SLA-expired subtasks (`exclude_ids`), synthesize Fan-In results with conflict detection, score nodes, update `capabilityWeights`, and distill consensus into `org_memories`.
+* `GET /api/org/roster` & `GET /api/org/memories` — Inspect hybrid BS/CS specialization profiles and shared organizational memory with provenance.
+
+### Connect a Local Personal Agent (CS Bridge)
+
+Members behind NAT can attach a local Personal Agent over WebSocket (`/api/ws/agent`):
+
+```bash
+pip install websockets
+python scripts/cs_agent_client.py \
+  --server ws://127.0.0.1:3848/api/ws/agent \
+  --name "Alice Code Agent" \
+  --skill code_review
+```
+
+Configure optional LLM-backed planning/synthesis via `ORG_LLM_BASE_URL`, `ORG_LLM_API_KEY`, and `ORG_LLM_MODEL` (falls back to a deterministic offline planner when unset).
 
 ## Run your own market
 

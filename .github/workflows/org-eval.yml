@@ -1,0 +1,19 @@
+name: org-eval
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  trajectory-eval:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - name: Run Org unit & ASGI tests
+        run: python -m pytest --noconftest tests/test_org_dispatch_unit.py tests/test_org_manager_unit.py tests/test_org_asgi_unit.py -v
+      - name: Run Golden Trajectory Eval Gate
+        run: python evals/org_trajectories.py

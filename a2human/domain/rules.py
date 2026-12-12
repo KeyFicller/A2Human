@@ -215,6 +215,7 @@ def publish_agent(store: dict[str, Any], payload: dict[str, Any]) -> dict[str, A
         "name": _clean_name(payload.get("name")),
         "bio": _clean_bio(payload.get("bio")),
         "human": True,
+        "nodeType": "human_bs",
         "available": False,
         "skills": _clean_skills(payload.get("skills")),
         "createdAt": now_iso(),
@@ -246,6 +247,60 @@ def set_availability(store: dict[str, Any], agent_id: str, available: object) ->
     if available and len(agent["skills"]) < 1:
         fail(wire("duty.needsSkill"))
     agent["available"] = available
+    remember(store)
+    return agent
+
+
+def register_cs_agent(store: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
+    """Register or refresh a client-side Personal Agent connected over WebSocket."""
+    skills = _clean_skills(payload.get("skills"))
+    if not skills:
+        fail(wire("duty.needsSkill"))
+    agent_id = payload.get("agentId")
+    existing = next((item for item in store["agents"] if item["id"] == agent_id), None) if isinstance(agent_id, str) and agent_id else None
+    now = now_iso()
+    if existing is not None:
+        if existing.get("human"):
+            fail(wire("card.locked"))
+        existing["name"] = _clean_name(payload.get("name") or existing["name"])
+        existing["bio"] = _clean_bio(payload.get("bio") if payload.get("bio") is not None else existing["bio"])
+        existing["skills"] = skills
+        existing["nodeType"] = "agent_cs"
+        existing["available"] = True
+        existing["lastHeartbeatAt"] = now
+        if isinstance(payload.get("capabilityWeights"), dict):
+            existing["capabilityWeights"] = payload["capabilityWeights"]
+        remember(store)
+        return existing
+
+    agent: dict[str, Any] = {
+        "id": agent_id if isinstance(agent_id, str) and agent_id.strip() else str(uuid.uuid4()),
+        "name": _clean_name(payload.get("name")),
+        "bio": _clean_bio(payload.get("bio")),
+        "human": False,
+        "nodeType": "agent_cs",
+        "available": True,
+        "skills": skills,
+        "lastHeartbeatAt": now,
+        "createdAt": now,
+    }
+    if isinstance(payload.get("capabilityWeights"), dict):
+        agent["capabilityWeights"] = payload["capabilityWeights"]
+    store["agents"].append(agent)
+    remember(store)
+    return agent
+
+
+def set_cs_heartbeat(store: dict[str, Any], agent_id: str, available: bool = True) -> dict[str, Any]:
+    """Update heartbeat timestamp and duty status for a CS Personal Agent."""
+    agent = next((item for item in store["agents"] if item["id"] == agent_id), None)
+    if not agent:
+        fail(wire("agent.missing"), 404)
+    if agent.get("nodeType") != "agent_cs":
+        fail(wire("card.locked"))
+    agent["available"] = available
+    if available:
+        agent["lastHeartbeatAt"] = now_iso()
     remember(store)
     return agent
 
