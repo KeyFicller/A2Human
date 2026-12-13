@@ -22,10 +22,10 @@ from typing import Callable
 
 from a2human.domain.dispatch import route_dispatch
 from a2human.domain.rules import publish_agent, register_cs_agent, set_availability
-from a2human.org.guardrails import TokenBudget, sanitize_untrusted_artifact
-from a2human.org.manager import _create_market_task
-from a2human.org.metrics import render_prometheus_metrics
-from a2human.org.memory import (
+from a2human.org.governance.guardrails import TokenBudget, sanitize_untrusted_artifact
+from a2human.org.orchestration.manager import _create_market_task
+from a2human.org.observability.metrics import render_prometheus_metrics
+from a2human.org.memory.engine import (
     consolidate_memories,
     distill_memory,
     distill_procedural_memory,
@@ -34,7 +34,7 @@ from a2human.org.memory import (
     should_distill_memory,
     update_capability_weight,
 )
-from a2human.org.planner import (
+from a2human.org.orchestration.planner import (
     aggregate_results,
     build_handoff_brief,
     parse_structured_artifact,
@@ -42,8 +42,8 @@ from a2human.org.planner import (
     validate_dag,
     verify_and_repair_plan,
 )
-from a2human.org.policy import build_audit_dossier, evaluate_policy
-from a2human.org.tracing import build_trace_report, make_span
+from a2human.org.governance.policy import build_audit_dossier, evaluate_policy
+from a2human.org.observability.tracing import build_trace_report, make_span
 
 
 @dataclass

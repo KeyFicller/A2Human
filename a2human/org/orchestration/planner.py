@@ -13,9 +13,9 @@ from typing import Any
 
 import httpx
 
-from a2human.org.guardrails import TokenBudget, sanitize_untrusted_artifact
-from a2human.org.memory import lexical_overlap_score
-from a2human.org.policy import enforce_policy_on_dag, evaluate_policy
+from a2human.org.governance.guardrails import TokenBudget, sanitize_untrusted_artifact
+from a2human.org.memory.engine import lexical_overlap_score
+from a2human.org.governance.policy import enforce_policy_on_dag, evaluate_policy
 
 MEMORY_CONTAINMENT_THRESHOLD = 0.82
 PROCEDURAL_REUSE_THRESHOLD = 0.75
@@ -440,6 +440,7 @@ async def aggregate_results(
             "conflictDetected": bool(llm_agg.get("conflictDetected", conflict_detected)),
             "injectionDetected": injection_detected,
             "piiRedacted": pii_redacted_total,
+            "highRiskSignals": high_risk_signals,
             "scores": llm_agg.get("scores") if isinstance(llm_agg.get("scores"), dict) else {},
         }
 
@@ -460,5 +461,6 @@ async def aggregate_results(
         "conflictDetected": conflict_detected,
         "injectionDetected": injection_detected,
         "piiRedacted": pii_redacted_total,
+        "highRiskSignals": high_risk_signals,
         "scores": scores,
     }

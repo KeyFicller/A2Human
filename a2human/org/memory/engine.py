@@ -20,7 +20,7 @@ from typing import Any
 
 import httpx
 
-from a2human.org.guardrails import redact_pii
+from a2human.org.governance.guardrails import redact_pii
 
 _TOKEN_RE = re.compile(r"[a-z0-9_.\-]+|[\u4e00-\u9fff]")
 EMBEDDING_DIM = 64

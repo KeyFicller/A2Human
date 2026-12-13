@@ -5,7 +5,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from a2human.org.reconciler import start_reconciler, stop_reconciler
+from a2human.org.runtime.reconciler import start_reconciler, stop_reconciler
 from a2human.persistence.db import session_maker, shutdown_resources
 from a2human.routers import a2a, agents, health, mcp, org, skills, tasks, ws
 from a2human.routers.common import limit_clients

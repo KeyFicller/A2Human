@@ -9,7 +9,7 @@ from sqlalchemy import update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
-from a2human.org.memory import update_capability_weight
+from a2human.org.memory.engine import update_capability_weight
 from a2human.persistence.models import AgentRow, OrgMemoryRow, OrgRunRow, OrgSubtaskRow, SkillRow, TaskRow
 
 

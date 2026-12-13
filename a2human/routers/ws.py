@@ -10,7 +10,7 @@ from typing import Any
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from a2human.domain.rules import DomainError, register_cs_agent, set_cs_heartbeat, submit_artifact
-from a2human.org.guardrails import authorize_request
+from a2human.org.governance.guardrails import authorize_request
 from a2human.persistence.bus import notify, publish_reconciler_wakeup, subscribe_agent_events
 from a2human.persistence.store import update_store
 

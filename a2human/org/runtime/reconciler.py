@@ -11,7 +11,7 @@ import asyncio
 import contextlib
 import os
 
-from a2human.org.manager import reconcile_active_runs
+from a2human.org.orchestration.manager import reconcile_active_runs
 from a2human.persistence.db import redis_client
 
 _reconciler_task: asyncio.Task[None] | None = None
