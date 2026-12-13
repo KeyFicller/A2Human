@@ -14,6 +14,7 @@ from a2human.org.governance.guardrails import authorize_request
 from a2human.org.orchestration.manager import (
     advance_org_run,
     approve_procedural_memory,
+    get_graph_topologies,
     invalidate_org_memory,
     replay_dlq_run,
     run_memory_consolidation,
@@ -225,3 +226,8 @@ async def list_org_roster(_org_id: str = Depends(require_org_id)) -> Response:
         if agent.get("human") or agent.get("nodeType") == "agent_cs"
     ]
     return json_response(members)
+
+
+@router.get("/graph")
+async def get_org_graph(_org_id: str = Depends(require_org_id)) -> Response:
+    return json_response(get_graph_topologies())

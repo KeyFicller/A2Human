@@ -11,7 +11,8 @@ import json
 import os
 from typing import Any
 
-import httpx
+from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_openai import ChatOpenAI
 
 from a2human.org.governance.guardrails import TokenBudget, sanitize_untrusted_artifact
 from a2human.org.memory.engine import lexical_overlap_score
@@ -156,6 +157,7 @@ async def _call_llm_json(
     user_prompt: str,
     budget: TokenBudget | None = None,
 ) -> dict[str, Any] | None:
+    """Invoke an OpenAI-compatible model via LangChain ``ChatOpenAI`` with TokenBudget guard."""
     cfg = _llm_config()
     if not cfg:
         return None
@@ -165,28 +167,22 @@ async def _call_llm_json(
             return None
     base_url, api_key, model = cfg
     try:
-        async with httpx.AsyncClient(timeout=20.0) as client:
-            resp = await client.post(
-                f"{base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
-                json={
-                    "model": model,
-                    "response_format": {"type": "json_object"},
-                    "messages": [
-                        {"role": "system", "content": system_prompt},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                },
-            )
-            resp.raise_for_status()
-            payload = resp.json()
-            if budget is not None:
-                usage = payload.get("usage") or {}
-                total = int(usage.get("total_tokens") or budget.estimate_tokens(system_prompt + user_prompt))
-                budget.consume(total)
-            content = payload["choices"][0]["message"]["content"]
-            parsed = json.loads(content)
-            return parsed if isinstance(parsed, dict) else None
+        llm = ChatOpenAI(
+            model=model,
+            api_key=api_key,
+            base_url=base_url,
+            timeout=20.0,
+            max_retries=1,
+            model_kwargs={"response_format": {"type": "json_object"}},
+        )
+        ai_msg = await llm.ainvoke([SystemMessage(content=system_prompt), HumanMessage(content=user_prompt)])
+        if budget is not None:
+            usage = getattr(ai_msg, "usage_metadata", None) or {}
+            total = int(usage.get("total_tokens") or budget.estimate_tokens(system_prompt + user_prompt))
+            budget.consume(total)
+        content = ai_msg.content if isinstance(ai_msg.content, str) else json.dumps(ai_msg.content)
+        parsed = json.loads(content)
+        return parsed if isinstance(parsed, dict) else None
     except Exception:
         return None
 

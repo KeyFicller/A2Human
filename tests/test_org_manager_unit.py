@@ -8,6 +8,7 @@ import os
 from a2human.domain.rules import DomainError, publish_agent, register_cs_agent, set_availability
 from a2human.domain.dispatch import route_dispatch
 from a2human.org.governance.guardrails import TokenBudget, authorize_request, sanitize_untrusted_artifact
+from a2human.org.orchestration.graph import get_graph_topologies, reconcile_graph, start_graph
 from a2human.org.orchestration.manager import _create_market_task
 from a2human.org.memory.engine import (
     consolidate_memories,
@@ -461,3 +462,13 @@ def test_structured_output_contract_and_span_trace_report() -> None:
     assert report["spanCount"] == 2
     assert report["totalTrackedSpanMs"] == 312
     assert report["phaseBreakdownMs"]["org.planner.plan_dag"] == 300
+
+
+def test_langgraph_stategraphs_compile_and_export_mermaid() -> None:
+    topo = get_graph_topologies()
+    assert topo["engine"] == "langgraph"
+    assert "retrieve_memory" in topo["startGraphMermaid"]
+    assert "fanout_dispatch" in topo["startGraphMermaid"]
+    assert "sync_and_unlock" in topo["reconcileGraphMermaid"]
+    assert "spawn_arbitration" in topo["reconcileGraphMermaid"]
+    assert start_graph is not None and reconcile_graph is not None
