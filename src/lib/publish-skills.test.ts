@@ -86,10 +86,10 @@ test("preset capsules replace the skill being edited instead of stacking", () =>
   for (const item of SKILL_CATALOG) slots = applyToSlot(slots, 0, presetIdentity(item, []))
   assert.equal(slots.length, 1)
   assert.equal(slots[0].template, "open_mic")
-  assert.equal(slots[0].title, "一展歌喉")
-  assert.equal(slots[0].description, SKILL_CATALOG[6].description)
-  assert.equal(slots[0].sample, SKILL_CATALOG[6].sample)
-  assert.equal(deliveryOf(SKILL_CATALOG[6].outputSchema), "audio_text")
+  assert.equal(slots[0].title, "语音样录")
+  assert.equal(slots[0].description, SKILL_CATALOG.at(-1)!.description)
+  assert.equal(slots[0].sample, SKILL_CATALOG.at(-1)!.sample)
+  assert.equal(deliveryOf(SKILL_CATALOG.at(-1)!.outputSchema), "audio_text")
   const cleared = applyToSlot(slots, 0, blankIdentity())
   assert.equal(cleared.length, 1)
   assert.equal(cleared[0].name, "")
@@ -114,7 +114,7 @@ test("a tool id keeps the stated ascii rule and a hand edit is not overwritten",
   assert.equal(toolIdProblem("hand_draw"), null)
   assert.equal(toolIdProblem("a".repeat(24)), null)
   const preset = presetIdentity(SKILL_CATALOG[1], [])
-  assert.equal(toolIdAfterTitle("换个名字", [], SKILL_CATALOG, true, preset.name), "paper_think")
+  assert.equal(toolIdAfterTitle("换个名字", [], SKILL_CATALOG, true, preset.name), preset.name)
   assert.equal(toolIdAfterTitle("人肉画图机", [], SKILL_CATALOG, false, ""), toolIdFromTitle("人肉画图机", [], SKILL_CATALOG))
   assert.equal(toolIdAfterTitle("  ", [], SKILL_CATALOG, false, "skill"), "")
   const edited = withToolId({ ...preset, title: "物理深度思考" }, "my_roll")
@@ -140,8 +140,8 @@ test("preview copy ignores placeholders and checks reset with the skill being ed
   assert.notEqual(empty.task, en.publish.samplePlaceholder)
   assert.equal(zh.publish.askOptional, "再加一项可选输入")
   assert.equal(en.publish.askOptional, "Add another optional input")
-  assert.equal(zh.output.playRoll, "写下掷出或抽到的结果。也可以拍下这次动作。")
-  assert.equal(en.output.playRoll, "Write the number you rolled or drew. A photo of that action is optional.")
+  assert.equal(zh.output.playRoll, "记录抽取方式与选中编号，可附抽样照片。")
+  assert.equal(en.output.playRoll, "Record the method and selected IDs. A photo is optional.")
   const named = previewFields({ title: "人肉画图机", description: "画一张", sample: "" })
   assert.equal(named.title, "人肉画图机")
   assert.equal(named.description, "画一张")
@@ -213,30 +213,21 @@ test("the six presets are distinct play modes and only carbon drawing uses the t
   assert.equal(picture.description, "三十秒画板上的图")
   assert.equal(answer.description, "算出来的答案")
   assert.equal(photo.description, "纸上草稿的照片")
-  assert.equal(roll.description, "骰子或签条的照片")
-  assert.equal(steps.description, "看见的天气")
-  assert.equal(book.description, "书里抄来的一句")
-  assert.equal(line.description, "最不像人的那一句")
+  assert.equal(roll.description, "抽样记录照片")
+  assert.equal(steps.description, "时间、区域与现场情况")
+  assert.equal(book.description, "核对结果、版本与页码")
+  assert.equal(line.description, "问题说明与建议回复")
   const stale = [{ name: "hand_draw", title: "旧" }]
-  const merged = mergePresetCatalog(stale, [{ name: "hand_draw", title: "碳基图像生成" }])
-  assert.equal(merged[0].title, "碳基图像生成")
+  const merged = mergePresetCatalog(stale, [{ name: "hand_draw", title: "流程草图" }])
+  assert.equal(merged[0].title, "流程草图")
   assert.equal(merged.length, 1)
 })
 
-const OFFICE = ["translate", "summarize", "rewrite", "proofread", "brainstorm", "schedule", "research", "coach", "customer_reply", "plan_trip"]
-
-test("the first screen lists the carbon presets and drops the office catalog", () => {
-  assert.deepEqual(
-    SKILL_CATALOG.map((skill) => skill.name),
-    ["hand_draw", "paper_think", "human_roll", "wetware_run", "offline_lookup", "human_check", "open_mic"],
-  )
-  for (const name of OFFICE) assert.equal(SKILL_CATALOG.some((skill) => skill.name === name), false)
-  assert.equal(SKILL_CATALOG.find((skill) => skill.name === "hand_draw")?.title, "碳基图像生成")
-  assert.equal(SKILL_CATALOG.find((skill) => skill.name === "paper_think")?.title, "物理深度思考")
-  assert.equal(SKILL_CATALOG.find((skill) => skill.name === "human_roll")?.title, "人肉随机数")
-  assert.equal(SKILL_CATALOG.find((skill) => skill.name === "wetware_run")?.title, "碳基气象台")
-  assert.equal(SKILL_CATALOG.find((skill) => skill.name === "offline_lookup")?.title, "离线知识检索")
-  assert.equal(SKILL_CATALOG.find((skill) => skill.name === "human_check")?.title, "人类兼容性测试")
+test("review presets declare structured outputs alongside existing media tools", () => {
+  const required = (name: string) => SKILL_CATALOG.find((skill) => skill.name === name)?.outputSchema?.required
+  assert.deepEqual(required("claim_review"), ["supported", "evidence"])
+  assert.deepEqual(required("translation_qa"), ["finding", "translation"])
+  assert.deepEqual(required("ticket_triage"), ["team", "reason", "next_step"])
   for (const skill of SKILL_CATALOG) {
     assert.equal(skill.inputSchema?.required?.length, 1)
     assert.equal(skill.inputSchema?.properties && Object.keys(skill.inputSchema.properties).length, 1)
@@ -253,10 +244,9 @@ test("the first screen lists the carbon presets and drops the office catalog", (
   assert.equal(deliveryOf(SKILL_CATALOG.find((skill) => skill.name === "open_mic")?.outputSchema), "audio_text")
   const roll = SKILL_CATALOG.find((skill) => skill.name === "human_roll")
   assert.ok(roll?.outputSchema)
-  assert.equal(roll.description, "需要一个无法被模型预测或复现的随机结果时调用。真人掷骰或抽签，只交文字结果即可，也可附上现场照片。这不是伪随机函数，是手气本身。")
   assert.deepEqual(roll.outputSchema.required, ["answer"])
   assert.equal(roll.outputSchema.properties?.picture?.contentMediaType, "image/*")
-  assert.equal(roll.outputSchema.properties?.picture?.description, "骰子或签条的照片")
+  assert.equal(roll.outputSchema.properties?.picture?.description, "抽样记录照片")
   assert.equal(deliveryOf(roll.outputSchema), "image_text")
   assert.equal(activePlay("human_roll", deliveryOf(roll.outputSchema)), "roll")
   const paper = SKILL_CATALOG.find((skill) => skill.name === "paper_think")
@@ -275,8 +265,8 @@ test("a new skill starts as one required text input", () => {
 })
 
 test("a chinese display name gets an ascii tool id the person can keep editing", () => {
-  assert.equal(toolIdFromTitle("碳基图像生成", [], SKILL_CATALOG), "hand_draw")
-  assert.equal(toolIdFromTitle("碳基图像生成", ["hand_draw"], SKILL_CATALOG).startsWith("skill_"), true)
+  assert.equal(toolIdFromTitle("流程草图", [], SKILL_CATALOG), "hand_draw")
+  assert.equal(toolIdFromTitle("流程草图", ["hand_draw"], SKILL_CATALOG).startsWith("skill_"), true)
   assert.match(toolIdFromTitle("碳基推理引擎", [], SKILL_CATALOG), TOOL_ID)
   assert.equal(toolIdFromTitle("碳基推理引擎", [], SKILL_CATALOG), toolIdFromTitle("碳基推理引擎", [], SKILL_CATALOG))
   assert.notEqual(toolIdFromTitle("碳基推理引擎", [], SKILL_CATALOG), toolIdFromTitle("人肉画图机", [], SKILL_CATALOG))
@@ -354,7 +344,7 @@ test("switching delivery type changes the schema the duty preview checks", () =>
 })
 
 test("installed skills show a title or a tool id, and a blank start does not load an existing skill", () => {
-  assert.equal(installedLabel({ title: "碳基气象台", name: "wetware_run" }), "碳基气象台")
+  assert.equal(installedLabel({ title: "现场天气记录", name: "wetware_run" }), "现场天气记录")
   assert.equal(installedLabel({ title: "  ", name: "do_anything" }), "do_anything")
   assert.equal(installedLabel({ title: "", name: "" }), "")
   assert.notEqual(installedLabel({ title: "", name: "" }), "自己写")
@@ -362,10 +352,10 @@ test("installed skills show a title or a tool id, and a blank start does not loa
   assert.equal(isBlankDraft({ template: null, title: "", name: "do_anything", description: "接目录外的活。" }), false)
   const hidden = mergePresetCatalog(
     [{ name: "do_anything", title: "自己写" }, { name: "hand_draw", title: "旧" }],
-    [{ name: "hand_draw", title: "碳基图像生成" }],
+    [{ name: "hand_draw", title: "流程草图" }],
   )
   assert.deepEqual(hidden.map((item) => item.name), ["hand_draw"])
-  assert.equal(hidden[0].title, "碳基图像生成")
+  assert.equal(hidden[0].title, "流程草图")
 })
 
 test("catalog presets follow the publish locale and keep a customized field", () => {
@@ -374,17 +364,17 @@ test("catalog presets follow the publish locale and keep a customized field", ()
   const localized = hand as typeof hand & { en: { title: string; description: string; sample: string } }
   const zh = catalogText(localized, "zh")
   const en = catalogText(localized, "en")
-  assert.equal(zh.title, "碳基图像生成")
-  assert.equal(en.title, "Carbon image generation")
-  assert.equal(en.sample, "Draw a cat drinking tea. 30 seconds, and whatever you finish is the picture.")
+  assert.equal(zh.title, "流程草图")
+  assert.equal(en.title, "Workflow sketch")
+  assert.equal(en.sample, "Sketch Submit → Review → Publish. Add a return arrow from Review to Submit for rejected items.")
   const refreshed = relocalizeFields({ title: zh.title, description: "我改过", sample: zh.sample }, zh, en)
   assert.equal(refreshed.title, en.title)
   assert.equal(refreshed.description, "我改过")
   assert.equal(refreshed.sample, en.sample)
   const weather = SKILL_CATALOG.find((skill) => skill.name === "wetware_run")
-  assert.equal(weather?.title, "碳基气象台")
+  assert.equal(weather?.title, "现场天气记录")
   assert.equal(weather?.name, "wetware_run")
-  assert.equal((weather as { en?: { title: string } } | undefined)?.en?.title, "Carbon weather desk")
+  assert.equal((weather as { en?: { title: string } } | undefined)?.en?.title, "Local weather observation")
   for (const skill of SKILL_CATALOG) {
     const english = (skill as { en?: { title: string; description: string; sample: string } }).en
     assert.ok(english)
@@ -419,8 +409,8 @@ test("audio delivery and the open mic stay attached to a custom tool id", () => 
 })
 
 test("people read the skill title, and the tool id is never promoted to a title", () => {
-  const catalog = [{ name: "hand_draw", title: "碳基图像生成", description: "画", sample: "画猫", en: { title: "Carbon image generator", description: "Draw", sample: "Cat" } }]
-  assert.equal(displayTitle({ name: "hand_draw" }, catalog, "zh"), "碳基图像生成")
+  const catalog = [{ name: "hand_draw", title: "流程草图", description: "画", sample: "画猫", en: { title: "Carbon image generator", description: "Draw", sample: "Cat" } }]
+  assert.equal(displayTitle({ name: "hand_draw" }, catalog, "zh"), "流程草图")
   assert.equal(displayTitle({ name: "hand_draw", title: "hand_draw" }, catalog, "en"), "Carbon image generator")
   assert.equal(displayTitle({ name: "hand_draw", title: "我的画板" }, catalog, "en"), "我的画板")
   assert.equal(displayTitle({ name: "do_anything" }, catalog, "zh"), "do_anything")

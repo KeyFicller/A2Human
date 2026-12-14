@@ -39,7 +39,7 @@ export function TaskRow({
   const waiting = task.status === "input-required" && Boolean(task.artifact || task.artifactImage || task.artifactAudio)
   const deadline = scoreMine && waiting ? scoreDeadline(task) : null
   const now = useNow(deadline != null)
-  const left = deadline != null ? Math.max(0, Math.ceil((deadline - now) / 1000)) : 0
+  const left = deadline != null && now > 0 ? Math.max(0, Math.ceil((deadline - now) / 1000)) : 0
   const urgent = deadline != null && left > 0
   const headline = taskHeadline(task.title, task.brief)
   const showBrief = headline !== task.brief.split(/\s+/).join(" ").trim()

@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 
-import a2human.routers.org as org_router
+import a2human.backend.routers.org as org_router
 from a2human.main import app
 
 
@@ -33,7 +33,7 @@ def test_org_api_enforces_bearer_auth_and_exposes_prometheus_metrics(monkeypatch
         }
 
     # Bypass Redis rate limiter in unit ASGI test
-    import a2human.routers.common as common_router
+    import a2human.backend.routers.common as common_router
 
     async def _allow_all(_client: str) -> bool:
         return True

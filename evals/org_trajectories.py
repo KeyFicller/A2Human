@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Golden Trajectory Evaluation Suite for A2Human Org.
 
-Runs deterministic end-to-end trajectories covering:
+Runs deterministic in-memory component scenarios covering:
   1. Hybrid 1-to-Many DAG Fan-Out across BS humans and CS Personal Agents
   2. Capability-weighted routing and SLA timeout rerouting (exclude_ids)
   3. Idempotent task creation on retries / node replays
@@ -16,25 +16,21 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import sys
 from dataclasses import dataclass
 from typing import Callable
 
-from a2human.domain.dispatch import route_dispatch
-from a2human.domain.rules import publish_agent, register_cs_agent, set_availability
-from a2human.org.governance.guardrails import TokenBudget, sanitize_untrusted_artifact
-from a2human.org.orchestration.manager import _create_market_task
-from a2human.org.observability.metrics import render_prometheus_metrics
-from a2human.org.memory.engine import (
+from a2human.agent.guardrails import TokenBudget
+from a2human.agent.memory import (
     consolidate_memories,
     distill_memory,
     distill_procedural_memory,
-    reap_stale_cs_agents,
     search_memories,
     should_distill_memory,
     update_capability_weight,
 )
-from a2human.org.orchestration.planner import (
+from a2human.agent.planner import (
     aggregate_results,
     build_handoff_brief,
     parse_structured_artifact,
@@ -42,8 +38,17 @@ from a2human.org.orchestration.planner import (
     validate_dag,
     verify_and_repair_plan,
 )
-from a2human.org.governance.policy import build_audit_dossier, evaluate_policy
-from a2human.org.observability.tracing import build_trace_report, make_span
+from a2human.agent.policy import evaluate_policy
+from a2human.agent.tracing import build_trace_report, make_span
+from a2human.backend.domain.dispatch import route_dispatch
+from a2human.backend.domain.rules import (
+    publish_agent,
+    register_cs_agent,
+    set_availability,
+)
+from a2human.backend.org.audit import build_audit_dossier
+from a2human.backend.org.market_bridge import create_market_task, reap_stale_cs_agents
+from a2human.backend.org.metrics import render_prometheus_metrics
 
 
 @dataclass
@@ -114,8 +119,8 @@ def eval_capability_routing_and_sla_reroute() -> TrajectoryResult:
 def eval_idempotent_dispatch_guard() -> TrajectoryResult:
     store = _seed_hybrid_org()
     node = next(a for a in store["agents"] if a["id"] == "cs-code-primary")
-    t1 = _create_market_task(store, node, "code_review", "Audit migration SQL", "eval-run-2", "eval-run-2:0:code_review")
-    t2 = _create_market_task(store, node, "code_review", "Audit migration SQL", "eval-run-2", "eval-run-2:0:code_review")
+    t1 = create_market_task(store, node, "code_review", "Audit migration SQL", "eval-run-2", "eval-run-2:0:code_review")
+    t2 = create_market_task(store, node, "code_review", "Audit migration SQL", "eval-run-2", "eval-run-2:0:code_review")
     ok = t1["id"] == t2["id"] and len(store["tasks"]) == 1
     return TrajectoryResult("idempotent_dispatch_guard", ok, f"tasks_created={len(store['tasks'])}")
 
@@ -406,6 +411,8 @@ TRAJECTORIES: list[Callable[[], TrajectoryResult]] = [
 
 
 def main() -> int:
+    # Never use developer credentials or a live model in the regression gate.
+    os.environ["ORG_LLM_BASE_URL"] = ""
     results = [fn() for fn in TRAJECTORIES]
     passed = sum(1 for r in results if r.passed)
     report = {

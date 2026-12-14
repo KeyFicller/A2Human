@@ -4,7 +4,7 @@ from pathlib import Path
 from a2human.i18n.copy import localize_error
 from a2human.i18n.format import duration_phrase, duration_value, kind_label, record_line, score_value, status_label
 from a2human.i18n.messages import en, zh
-from a2human.domain.schema_fields import describe_schema, field_type_label
+from a2human.backend.domain.schema_fields import describe_schema, field_type_label
 
 ROOT = Path(__file__).resolve().parents[1]
 

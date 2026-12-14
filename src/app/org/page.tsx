@@ -1,5 +1,7 @@
 "use client"
 
+import { phrase } from "@/lib/copy"
+
 import { useCallback, useEffect, useState } from "react"
 import { useLocale } from "@/components/locale-provider"
 import { ErrorNote, LoadingLine } from "@/components/status"
@@ -10,7 +12,6 @@ import { cn } from "cn"
 
 export default function OrgDashboardPage() {
   const { locale } = useLocale()
-  const zh = locale === "zh"
 
   const [roster, setRoster] = useState<Agent[] | null>(null)
   const [runs, setRuns] = useState<OrgRun[] | null>(null)
@@ -110,7 +111,7 @@ export default function OrgDashboardPage() {
     setError(null)
     try {
       await api<OrgRun>(`/api/org/dlq/${runId}/replay`, {})
-      setNotice(zh ? `已重放死信任务 ${runId.slice(0, 8)}` : `Replayed DLQ run ${runId.slice(0, 8)}`)
+      setNotice(phrase("org.replayed", { id: runId.slice(0, 8) }, locale))
       await loadAll()
     } catch (caught: unknown) {
       setError(caught instanceof Error ? caught.message : "Failed to replay DLQ run")
@@ -164,7 +165,7 @@ export default function OrgDashboardPage() {
     setError(null)
     try {
       await api<OrgMemory>(`/api/org/memories/${memoryId}/approve`, { approver: "org-console" })
-      setNotice(zh ? "流程模板已审核晋升，可供后续规划复用。" : "Procedural template approved for reuse.")
+      setNotice(phrase("org.approved", undefined, locale))
       await loadAll()
     } catch (caught: unknown) {
       setError(caught instanceof Error ? caught.message : "Failed to approve memory")
@@ -181,7 +182,7 @@ export default function OrgDashboardPage() {
         actor: "org-console",
         reason: "console_manual_invalidation",
       })
-      setNotice(zh ? "已将该条记忆置为失效并降权。" : "Memory marked invalid.")
+      setNotice(phrase("org.invalidated", undefined, locale))
       await loadAll()
     } catch (caught: unknown) {
       setError(caught instanceof Error ? caught.message : "Failed to invalidate memory")
@@ -196,9 +197,7 @@ export default function OrgDashboardPage() {
     try {
       const res = await api<{ createdSemantic: number; archivedEpisodic: number }>("/api/org/memories/consolidate", {})
       setNotice(
-        zh
-          ? `记忆巩固完成：合并生成 ${res.createdSemantic} 条语义共识，归档 ${res.archivedEpisodic} 条情景记忆。`
-          : `Consolidated ${res.archivedEpisodic} episodic memories into ${res.createdSemantic} semantic rules.`,
+        phrase("org.consolidated", { created: res.createdSemantic, archived: res.archivedEpisodic }, locale),
       )
       await loadAll()
     } catch (caught: unknown) {
@@ -217,34 +216,32 @@ export default function OrgDashboardPage() {
       <header className="space-y-3">
         <p className="font-mono text-[11px] tracking-[0.22em] text-stamp">A2HUMAN ORG · ENTERPRISE HYBRID NETWORK</p>
         <h1 className="font-serif text-4xl tracking-tight md:text-5xl">
-          {zh ? "人机混编组织控制台" : "Hybrid Human-Agent Organization"}
+          {phrase("org.title", undefined, locale)}
         </h1>
         <p className="max-w-3xl text-sm leading-7 text-muted-foreground">
-          {zh
-            ? "Policy-as-Code 确定性治理 + 2 阶段人机接力 DAG + 事件驱动毫秒级故障转移 + 三层组织记忆（RRF 检索 / 人工晋升 / 显式失效）+ OTel Span 瀑布图与 SHA-256 合规审计单。"
-            : "Policy-as-Code guardrails, 2-stage Human-Agent relay DAG, event-driven failover, 3-tier organizational memory (RRF / approval gate / invalidation), Span traces, and SHA-256 audit dossiers."}
+          {phrase("org.lead", undefined, locale)}
         </p>
       </header>
 
       <section className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <div className="sheet p-4">
-          <p className="font-mono text-[11px] text-muted-foreground">{zh ? "BS 人类在线" : "BS HUMANS"}</p>
+          <p className="font-mono text-[11px] text-muted-foreground">{phrase("org.humans", undefined, locale)}</p>
           <p className="mt-2 font-serif text-3xl">{bsOnline}</p>
         </div>
         <div className="sheet p-4">
-          <p className="font-mono text-[11px] text-muted-foreground">{zh ? "CS 代理在线" : "CS AGENTS"}</p>
+          <p className="font-mono text-[11px] text-muted-foreground">{phrase("org.agents", undefined, locale)}</p>
           <p className="mt-2 font-serif text-3xl">{csOnline}</p>
         </div>
         <div className="sheet p-4">
-          <p className="font-mono text-[11px] text-muted-foreground">{zh ? "活跃记忆" : "MEMORIES"}</p>
+          <p className="font-mono text-[11px] text-muted-foreground">{phrase("org.memories", undefined, locale)}</p>
           <p className="mt-2 font-serif text-3xl">{metrics?.activeMemories ?? memories?.length ?? 0}</p>
         </div>
         <div className="sheet p-4">
-          <p className="font-mono text-[11px] text-muted-foreground">{zh ? "记忆直出" : "CONTAINED"}</p>
+          <p className="font-mono text-[11px] text-muted-foreground">{phrase("org.contained", undefined, locale)}</p>
           <p className="mt-2 font-serif text-3xl">{metrics?.memoryContainedTotal ?? 0}</p>
         </div>
         <div className="sheet p-4">
-          <p className="font-mono text-[11px] text-muted-foreground">{zh ? "注入拦截 / PII" : "INJ / PII"}</p>
+          <p className="font-mono text-[11px] text-muted-foreground">{phrase("org.interceptions", undefined, locale)}</p>
           <p className="mt-2 font-serif text-3xl">
             {metrics?.injectionsBlockedTotal ?? 0}
             <span className="mx-1 text-base text-muted-foreground">/</span>
@@ -252,13 +249,13 @@ export default function OrgDashboardPage() {
           </p>
         </div>
         <div className="sheet p-4">
-          <p className="font-mono text-[11px] text-muted-foreground">{zh ? "死信 DLQ" : "DLQ"}</p>
+          <p className="font-mono text-[11px] text-muted-foreground">{phrase("org.deadLetters", undefined, locale)}</p>
           <p className="mt-2 font-serif text-3xl">{dlqCount}</p>
         </div>
       </section>
 
       <section className="sheet space-y-3 p-5">
-        <h2 className="font-serif text-2xl">{zh ? "发起 1 对多组织任务" : "Dispatch 1-to-Many Org Task"}</h2>
+        <h2 className="font-serif text-2xl">{phrase("org.dispatch", undefined, locale)}</h2>
         <form onSubmit={handleDispatch} className="space-y-3">
           <div className="flex flex-col gap-3 sm:flex-row">
             <input
@@ -266,21 +263,19 @@ export default function OrgDashboardPage() {
               value={goal}
               onChange={(e) => setGoal(e.target.value)}
               placeholder={
-                zh
-                  ? "输入目标（含 payment/rollout/发布 等词将自动触发高危 Policy-as-Code 强制人类终审）..."
-                  : "Describe a goal (keywords like payment/rollout enforce high-risk Policy-as-Code human sign-off)..."
+                phrase("org.goal", undefined, locale)
               }
               className="min-w-0 flex-1 rounded-md border border-[#d9d0c0] bg-paper px-3 py-2 text-sm outline-none focus:border-ink"
             />
             <button type="submit" disabled={submitting || !goal.trim()} className={cn(buttonVariants({ size: "lg" }), "h-10 px-5")}>
-              {submitting ? (zh ? "派发中..." : "Dispatching...") : zh ? "提交给中枢 Agent" : "Run Org Manager"}
+              {submitting ? (phrase("org.dispatching", undefined, locale)) : phrase("org.submit", undefined, locale)}
             </button>
           </div>
           <input
             type="url"
             value={webhookUrl}
             onChange={(e) => setWebhookUrl(e.target.value)}
-            placeholder={zh ? "可选：Webhook 主动回调 URL（如飞书/Slack 卡片接收器）" : "Optional: Webhook push URL (Feishu / Slack card receiver)"}
+            placeholder={phrase("org.webhook", undefined, locale)}
             className="w-full rounded-md border border-[#d9d0c0] bg-paper px-3 py-1.5 font-mono text-xs outline-none focus:border-ink"
           />
         </form>
@@ -290,10 +285,10 @@ export default function OrgDashboardPage() {
 
       <section className="grid gap-6 lg:grid-cols-[minmax(0,1.25fr)_minmax(0,0.75fr)]">
         <div className="space-y-4">
-          <h2 className="font-serif text-2xl">{zh ? "1 对多协同任务流" : "1-to-Many Org Runs"}</h2>
-          {!runs ? <LoadingLine text={zh ? "加载任务流..." : "Loading runs..."} /> : null}
+          <h2 className="font-serif text-2xl">{phrase("org.runs", undefined, locale)}</h2>
+          {!runs ? <LoadingLine text={phrase("org.loadingRuns", undefined, locale)} /> : null}
           {runs && runs.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{zh ? "暂无组织任务，提交上方目标即可体验 1 对多拆解。" : "No org runs yet."}</p>
+            <p className="text-sm text-muted-foreground">{phrase("org.emptyRuns", undefined, locale)}</p>
           ) : null}
           {(runs ?? []).map((run) => {
             const plan = run.dagPlan
@@ -371,7 +366,7 @@ export default function OrgDashboardPage() {
                       onClick={() => handleAdvance(run.id)}
                       className={cn(buttonVariants({ size: "sm", variant: "outline" }), "bg-paper")}
                     >
-                      {busyId === `adv:${run.id}` ? (zh ? "推进中..." : "Advancing...") : zh ? "手动推进" : "Advance"}
+                      {busyId === `adv:${run.id}` ? (phrase("org.advancing", undefined, locale)) : phrase("org.advance", undefined, locale)}
                     </button>
                   ) : null}
                   {run.status === "dead_letter" ? (
@@ -381,7 +376,7 @@ export default function OrgDashboardPage() {
                       onClick={() => handleReplayDlq(run.id)}
                       className={cn(buttonVariants({ size: "sm" }))}
                     >
-                      {busyId === `dlq:${run.id}` ? (zh ? "重放中..." : "Replaying...") : zh ? "DLQ 一键重放" : "Replay DLQ"}
+                      {busyId === `dlq:${run.id}` ? (phrase("org.replaying", undefined, locale)) : phrase("org.replay", undefined, locale)}
                     </button>
                   ) : null}
                   <button
@@ -390,7 +385,7 @@ export default function OrgDashboardPage() {
                     onClick={() => toggleTrace(run.id)}
                     className={cn(buttonVariants({ size: "sm", variant: "outline" }), "bg-paper")}
                   >
-                    {trace ? (zh ? "收起 Trace" : "Hide Trace") : "Span Trace"}
+                    {trace ? (phrase("org.hideTrace", undefined, locale)) : "Span Trace"}
                   </button>
                   <button
                     type="button"
@@ -398,7 +393,7 @@ export default function OrgDashboardPage() {
                     onClick={() => toggleAudit(run.id)}
                     className={cn(buttonVariants({ size: "sm", variant: "outline" }), "bg-paper")}
                   >
-                    {audit ? (zh ? "收起审计单" : "Hide Audit") : zh ? "合规审计单" : "Audit Dossier"}
+                    {audit ? (phrase("org.hideAudit", undefined, locale)) : phrase("org.audit", undefined, locale)}
                   </button>
                 </div>
 
@@ -409,7 +404,7 @@ export default function OrgDashboardPage() {
                       <span>total={trace.totalTrackedSpanMs}ms</span>
                     </div>
                     {trace.spans.length === 0 ? (
-                      <p className="text-muted-foreground">{zh ? "历史 Run 无 Span 埋点。" : "No spans recorded on legacy run."}</p>
+                      <p className="text-muted-foreground">{phrase("org.noSpans", undefined, locale)}</p>
                     ) : (
                       trace.spans.map((sp) => {
                         const pct = trace.totalTrackedSpanMs > 0 ? Math.max(4, Math.round((sp.durationMs / trace.totalTrackedSpanMs) * 100)) : 100
@@ -445,8 +440,8 @@ export default function OrgDashboardPage() {
 
         <div className="space-y-8">
           <div className="space-y-3">
-            <h2 className="font-serif text-2xl">{zh ? "群体画像 (BS + CS 节点)" : "Hybrid Roster (BS + CS)"}</h2>
-            {!roster ? <LoadingLine text={zh ? "加载节点..." : "Loading roster..."} /> : null}
+            <h2 className="font-serif text-2xl">{phrase("org.roster", undefined, locale)}</h2>
+            {!roster ? <LoadingLine text={phrase("org.loadingRoster", undefined, locale)} /> : null}
             {(roster ?? []).map((node) => {
               const isCs = node.nodeType === "agent_cs"
               const weights = node.capabilityWeights ? Object.entries(node.capabilityWeights) : []
@@ -481,19 +476,19 @@ export default function OrgDashboardPage() {
 
           <div className="space-y-3">
             <div className="flex items-center justify-between gap-2">
-              <h2 className="font-serif text-2xl">{zh ? "组织共同记忆" : "Shared Org Memory"}</h2>
+              <h2 className="font-serif text-2xl">{phrase("org.memoryTitle", undefined, locale)}</h2>
               <button
                 type="button"
                 disabled={busyId === "consolidate"}
                 onClick={handleConsolidate}
                 className={cn(buttonVariants({ size: "sm", variant: "outline" }), "bg-paper")}
               >
-                {busyId === "consolidate" ? "..." : zh ? "记忆巩固" : "Consolidate"}
+                {busyId === "consolidate" ? "..." : phrase("org.consolidate", undefined, locale)}
               </button>
             </div>
-            {!memories ? <LoadingLine text={zh ? "加载记忆库..." : "Loading memories..."} /> : null}
+            {!memories ? <LoadingLine text={phrase("org.loadingMemory", undefined, locale)} /> : null}
             {memories && memories.length === 0 ? (
-              <p className="text-sm text-muted-foreground">{zh ? "完成高分协同任务后将自动蒸馏沉淀到此处。" : "Distilled consensus appears here."}</p>
+              <p className="text-sm text-muted-foreground">{phrase("org.emptyMemory", undefined, locale)}</p>
             ) : null}
             {(memories ?? []).map((mem) => {
               const isProc = mem.memoryType === "procedural"
@@ -522,7 +517,7 @@ export default function OrgDashboardPage() {
                           onClick={() => handleApproveMemory(mem.id)}
                           className={cn(buttonVariants({ size: "sm" }), "h-7 px-2.5 text-xs")}
                         >
-                          {zh ? "审核晋升" : "Approve"}
+                          {phrase("org.approve", undefined, locale)}
                         </button>
                       )
                     ) : null}
@@ -532,7 +527,7 @@ export default function OrgDashboardPage() {
                       onClick={() => handleInvalidateMemory(mem.id)}
                       className={cn(buttonVariants({ size: "sm", variant: "outline" }), "h-7 bg-paper px-2.5 text-xs")}
                     >
-                      {zh ? "置为失效" : "Invalidate"}
+                      {phrase("org.invalidate", undefined, locale)}
                     </button>
                   </div>
                 </div>

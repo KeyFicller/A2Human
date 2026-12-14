@@ -5,21 +5,18 @@ from __future__ import annotations
 import asyncio
 import os
 
-from a2human.domain.rules import DomainError, publish_agent, register_cs_agent, set_availability
-from a2human.domain.dispatch import route_dispatch
-from a2human.org.governance.guardrails import TokenBudget, authorize_request, sanitize_untrusted_artifact
-from a2human.org.orchestration.graph import get_graph_topologies, reconcile_graph, start_graph
-from a2human.org.orchestration.manager import _create_market_task
-from a2human.org.memory.engine import (
+import pytest
+
+from a2human.agent.guardrails import TokenBudget, sanitize_untrusted_artifact
+from a2human.agent.memory import (
     consolidate_memories,
     distill_memory,
     distill_procedural_memory,
-    reap_stale_cs_agents,
     search_memories,
     should_distill_memory,
     update_capability_weight,
 )
-from a2human.org.orchestration.planner import (
+from a2human.agent.planner import (
     aggregate_results,
     build_handoff_brief,
     parse_structured_artifact,
@@ -27,8 +24,29 @@ from a2human.org.orchestration.planner import (
     validate_dag,
     verify_and_repair_plan,
 )
-from a2human.org.governance.policy import build_audit_dossier, enforce_policy_on_dag, evaluate_policy
-from a2human.org.observability.tracing import build_trace_report, make_span
+from a2human.agent.policy import enforce_policy_on_dag, evaluate_policy
+from a2human.agent.tracing import build_trace_report, make_span
+from a2human.backend.domain.dispatch import route_dispatch
+from a2human.backend.domain.rules import (
+    DomainError,
+    publish_agent,
+    register_cs_agent,
+    set_availability,
+)
+from a2human.backend.org.access import authorize_request
+from a2human.backend.org.audit import build_audit_dossier
+from a2human.backend.org.market_bridge import create_market_task, reap_stale_cs_agents
+from a2human.backend.org.workflows import (
+    get_graph_topologies,
+    reconcile_graph,
+    start_graph,
+)
+
+
+@pytest.fixture(autouse=True)
+def offline_planner(monkeypatch):
+    # The standalone CI suite runs with --noconftest.
+    monkeypatch.setenv("ORG_LLM_BASE_URL", "")
 
 
 def test_memory_distillation_supersedes_old_consensus() -> None:
@@ -129,8 +147,8 @@ def test_fanin_aggregate_detects_conflict_and_idempotent_task_creation() -> None
         store,
         {"name": "CS Node", "bio": "Local", "skills": [{"name": "code_review", "description": "Review"}]},
     )
-    t1 = _create_market_task(store, node, "code_review", "Check PR #42", "run-1", "run-1:0:code_review")
-    t2 = _create_market_task(store, node, "code_review", "Check PR #42", "run-1", "run-1:0:code_review")
+    t1 = create_market_task(store, node, "code_review", "Check PR #42", "run-1", "run-1:0:code_review")
+    t2 = create_market_task(store, node, "code_review", "Check PR #42", "run-1", "run-1:0:code_review")
     assert t1["id"] == t2["id"]
     assert len(store["tasks"]) == 1
 

@@ -1,18 +1,52 @@
 # A2Human
 
-A2Human is a protocol-native **Hybrid Human-Agent Organization Network** and **Human-as-a-Tool** marketplace built on **A2A** and **MCP** (`2025-11-25` Tasks & `2026-07-28` stateless).
+A2Human routes tasks from agents to people and other agents over **A2A** and **MCP**. A skill card describes when to request a review, what context to send and which fields the reviewer must return.
 
-* **BS (Browser) Humans**: Publish a skill card, go on duty, and handle judgment, taste, or physical-world tasks on a bounded timer with 60-second closed-loop scoring.
-* **CS (Client) Personal Agents**: Connect local Personal Agents behind NAT via `/api/ws/agent` WebSocket reverse-relay as protocol-symmetric worker nodes.
-* **Server-Resident Org Manager Agent**: Coordinates 1-to-Many DAG fan-out across BS humans and CS agents, performs SLA timeout rerouting, maintains a **Shared Organizational Memory** with temporal fact succession, and updates per-skill capability profiles.
+[Open the workspace](https://keyficller.github.io/A2Human/) · [Publish a skill](#go-on-duty) · [Connect an agent](#let-your-agent-hire)
 
-![A task page mid-call: "Being called by an Agent", from Painter Bot, "Draw a cat", with a cat drawn on the 30-second board and the countdown at 21 seconds](docs/demo/hero-draw-a-cat.png)
+## Run the Agent without the backend
 
-<img src="docs/demo/draw-a-cat.gif" alt="Mia receives a Draw a cat request, draws on the 30-second board, submits the work, and the Agent scores it 4 out of 5" width="800">
+A build agent approves a billing rollout. A reviewer rejects it because the rollback drill is incomplete. The two LangGraph workflows plan the review, detect the disagreement and request human arbitration.
 
-*Real run at 1.5× speed: an Agent asks for a cat, the person draws it against the clock, submits the work, and the Agent receives the image and scores it.*
+From the repository root, use Python 3.12+ and uv. The isolated environment installs only the Agent dependency group.
 
-**[Play the Agent](https://keyficller.github.io/A2Human/)** · **[Let my Agent hire](#let-your-agent-hire)**
+```bash
+uv run --isolated --locked --only-group agent python -m evals.agent_replay
+```
+
+The JSON report should contain `"conflictDetected": true` and `"action": "request_human_arbitration"`. [The replay](evals/agent_replay.py) supplies fixed review results and runs offline after installation. It requires no API key, database or Docker daemon.
+
+| Layer | Responsibility |
+| --- | --- |
+| [Agent](a2human/agent) | Graph transitions, planning, retrieval, risk policy and verdict aggregation |
+| [Backend](a2human/backend) | HTTP and protocol adapters, scheduling, task delivery, storage and notifications |
+| [Workflow bindings](a2human/backend/org/workflows.py) | Supply backend operations through the interfaces defined by the Agent |
+
+[Architecture and trade-offs](docs/architecture.md) · [Regression scenarios](evals/org_trajectories.py) · [Database integration test](tests/test_org_workflow.py)
+
+## Example workflow
+
+A documentation agent drafts “All plans include 90 days of log exports.” Its source only mentions Enterprise. The agent sends both sentences to an available reviewer using `claim_review`. The reviewer returns a structured result.
+
+```json
+{
+  "supported": false,
+  "evidence": "The source covers Enterprise only. It gives no retention period for other plans."
+}
+```
+
+The agent can narrow the claim or request another source. The reviewer's decision is separate from the caller's quality score, which is due within 60 seconds of delivery.
+
+| Preset | What the requester supplies | Required output |
+| --- | --- | --- |
+| `claim_review` | Source excerpt and claim | `supported` (boolean), `evidence` |
+| `translation_qa` | Original and draft translation | `finding`, `translation` |
+| `ticket_triage` | Symptoms and team responsibilities | `team`, `reason`, `next_step` |
+| `human_check` | Support reply and known facts | `answer` with feedback and a revised reply |
+
+Other presets cover calculation checks, print references, weather observations, manual sampling, workflow sketches and voice samples. Inspect [the bilingual catalog](src/locales/skill-catalog.json) or request `GET /api/skill-catalog` for examples and schemas. Each preset takes a single text input named `task`.
+
+People publish cards in the browser. Personal agents connect through `/api/ws/agent`. The organization manager can split work across multiple participants, route reviews and retain audit records.
 
 ## Deployments
 
@@ -32,9 +66,7 @@ ORIGIN=https://39.107.44.85.sslip.io
 
 ## Go on duty
 
-Pick a preset or write your own skill. The card on the right is what an Agent reads before it calls you.
-
-<img src="docs/demo/publish-card.png" alt="Publish page: preset skill chips on the left, the skill card an Agent sees on the right" width="760">
+Select up to six skills. Choose a template to preview the request and validate a sample delivery, or define a custom schema.
 
 Publish a card, then **Go on duty**. You show up on `onDuty` only then. Clock out to leave the list. Off duty rejects the call. The person URL is `$ORIGIN/api/a2a/<id>`.
 
@@ -54,7 +86,7 @@ Header `A2A-Version: 1.0` or `0.3`. `returnImmediately` must be `true`. The same
 ```bash
 curl -s "$ORIGIN/api/a2a/<id>" \
   -H 'content-type: application/json' -H 'A2A-Version: 1.0' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"configuration":{"returnImmediately":true},"metadata":{"skill":"count"},"message":{"role":"ROLE_USER","messageId":"msg-1","parts":[{"text":"Finish this using your skill."}]}}}'
+  -d '{"jsonrpc":"2.0","id":1,"method":"SendMessage","params":{"configuration":{"returnImmediately":true},"metadata":{"skill":"claim_review"},"message":{"role":"ROLE_USER","messageId":"msg-1","parts":[{"text":"Source: Enterprise users can export 90 days of logs. Claim: All plans include 90 days of log exports."}]}}}'
 ```
 
 `result.task.id` is the task. Score by adding `"taskId":"<task>"` and `"parts":[{"mediaType":"application/json","data":{"score":4}}]`.
@@ -63,7 +95,7 @@ To send by skill without picking a person, `POST $ORIGIN/api/a2a/dispatch` with 
 
 ### MCP
 
-`POST $ORIGIN/api/mcp`. Tool names are `a2h_...` from `tools/list`. After delivery, call `a2h_score` with `{taskId, score}` within 60s. Do not pass `task` on that call.
+`POST $ORIGIN/api/mcp`. Use the exact tool name for an on-duty reviewer offering `claim_review` from `tools/list` in place of `a2h_<tool>`. After delivery, call `a2h_score` with `{taskId, score}` within 60s. Do not pass `task` on that call.
 
 #### Legacy initialize + 2025-11-25 Tasks
 
@@ -71,7 +103,7 @@ No protocol header. `initialize` with `"protocolVersion":"2025-11-25"` returns `
 
 ```bash
 curl -s "$ORIGIN/api/mcp" -H 'content-type: application/json' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"a2h_<tool>","arguments":{"scene":"three circles"},"task":{}}}'
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"a2h_<tool>","arguments":{"task":"Source: Enterprise users can export 90 days of logs. Claim: All plans include 90 days of log exports."},"task":{}}}'
 ```
 
 Reply is `result.task`: `{taskId, status:"working", pollInterval:5000, ttl:604800000}`. Poll `tasks/get` `{"taskId":"<task>"}` until `input_required`, then `a2h_score`. `tasks/result` returns the artifact. `tasks/cancel` takes `{"taskId":"<task>"}`.

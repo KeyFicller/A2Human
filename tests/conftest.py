@@ -11,11 +11,13 @@ import os
 import threading
 
 os.environ.setdefault("TESTCONTAINERS_RYUK_DISABLED", "true")
+# Keep the deterministic planner independent of developer credentials in .env.
+os.environ["ORG_LLM_BASE_URL"] = ""
 
 from a2human.utils.jsonutil import dumps
-from a2human.persistence.repository import public_copy
-from a2human.domain.rules import create_seed as _plain_seed
-import a2human.domain.rules as rules_module
+from a2human.backend.persistence.repository import public_copy
+from a2human.backend.domain.rules import create_seed as _plain_seed
+import a2human.backend.domain.rules as rules_module
 
 
 class _Loop:
@@ -40,7 +42,7 @@ def _digest(store: dict) -> str:
 
 
 async def _flush(store: dict) -> None:
-    from a2human.persistence.store import persist_outside, read_store, same_market
+    from a2human.backend.persistence.store import persist_outside, read_store, same_market
 
     await persist_outside(store)
     loaded = await read_store()
@@ -115,8 +117,8 @@ def pytest_sessionfinish(session, exitstatus) -> None:
 async def _truncate() -> None:
     from sqlmodel import text
 
-    from a2human.persistence.bus import flush_redis
-    from a2human.persistence.db import session_maker
+    from a2human.backend.persistence.bus import flush_redis
+    from a2human.backend.persistence.db import session_maker
 
     maker = session_maker()
     async with maker() as session:

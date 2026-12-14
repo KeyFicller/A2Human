@@ -1,5 +1,7 @@
 "use client"
 
+import { phrase } from "@/lib/copy"
+
 import { useEffect, useState } from "react"
 import { AppLink } from "@/components/app-link"
 import { buttonVariants } from "@/components/ui/button"
@@ -59,7 +61,7 @@ export default function HomePage() {
       <p className="mt-6 max-w-xl text-lg leading-8">{t.home.lead}</p>
       <div className="mt-8 flex flex-col gap-3 sm:flex-row">
         <AppLink href="/org" className={cn(buttonVariants({ size: "lg" }), "h-11 px-5")}>
-          {locale === "zh" ? "进入组织控制台" : "Open Org Console"}
+          {phrase("org.open", undefined, locale)}
         </AppLink>
         {me?.available ? (
           // Already on duty: this is a way to your card, not a switch. Clocking off lives on the card page.

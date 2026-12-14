@@ -4,7 +4,7 @@ import { useEffect, useState } from "react"
 
 /** The current time, ticking while `active` is true. */
 export function useNow(active: boolean, everyMs = 1000) {
-  const [now, setNow] = useState(() => Date.now())
+  const [now, setNow] = useState(0)
   useEffect(() => {
     if (!active) return
     const tick = () => setNow(Date.now())

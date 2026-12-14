@@ -1,0 +1,6 @@
+{
+  "highRiskGoals": ["生产", "发布", "上线", "支付", "退款", "账单", "迁移", "切换", "删库", "审批"],
+  "reject": ["reject", "拒绝", "驳回"],
+  "approve": ["approve", "同意", "通过"],
+  "highRiskSignals": ["critical", "high risk", "高危", "严重"]
+}

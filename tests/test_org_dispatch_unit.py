@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from a2human.domain.dispatch import route_dispatch
-from a2human.domain.rules import register_cs_agent, set_cs_heartbeat
+from a2human.backend.domain.dispatch import route_dispatch
+from a2human.backend.domain.rules import register_cs_agent, set_cs_heartbeat
 
 
 def _empty_store() -> dict:
