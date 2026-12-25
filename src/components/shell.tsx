@@ -1,5 +1,7 @@
 "use client"
 
+import { phrase } from "@/lib/copy"
+
 import { Suspense } from "react"
 import { AppLink } from "@/components/app-link"
 import { AgentProvider, useAgent } from "@/components/agent-provider"
@@ -35,11 +37,12 @@ function LocaleSwitch() {
 function Header() {
   const pathname = useAppPath()
   const { agent, ready, identity } = useAgent()
-  const { t } = useLocale()
+  const { locale, t } = useLocale()
   const links = [
+    { href: "/org", label: phrase("org.console", undefined, locale) },
+    { href: "/agents", label: t.nav.duty },
     // One browser holds one card. Once it exists, this page edits it, so the link says so.
     { href: "/publish", label: ready && agent ? t.nav.edit : t.nav.publish },
-    { href: "/agents", label: t.nav.duty },
     { href: "/me", label: t.nav.mine },
   ]
 

@@ -447,15 +447,23 @@ export default function PublishPage() {
           ) : null}
           <section className="space-y-4">
             <h2 className="pr-10 font-mono text-[11px] tracking-[0.16em] text-stamp">01 / {t.publish.who}</h2>
-            <div className="flex flex-wrap gap-2">
-              {catalog.map((item) => {
-                const selected = active?.template === item.name
-                return (
-                  <button key={item.name} type="button" aria-pressed={selected} className={capsule(selected)} onClick={() => applyPreset(item)}>
-                    {catalogText(item, locale).title || item.name}
-                  </button>
-                )
-              })}
+            {(["review", "verification", "media"] as const).map((category) => (
+              <fieldset key={category} className="min-w-0 space-y-2">
+                <legend className="text-xs font-medium text-muted-foreground">{t.publish[category]}</legend>
+                <div className="flex flex-wrap gap-2">
+                  {catalog.filter((item) => item.category === category).map((item) => {
+                    const selected = active?.template === item.name
+                    const copy = catalogText(item, locale)
+                    return (
+                      <button key={item.name} type="button" title={copy.description} aria-pressed={selected} className={capsule(selected)} onClick={() => applyPreset(item)}>
+                        {copy.title}
+                      </button>
+                    )
+                  })}
+                </div>
+              </fieldset>
+            ))}
+            <div>
               <button type="button" aria-pressed={Boolean(active && isBlankDraft(active))} className={capsule(Boolean(active && isBlankDraft(active)))} onClick={writeOwn}>
                 {t.publish.customAdd}
               </button>

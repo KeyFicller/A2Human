@@ -7,33 +7,24 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from a2human.protocols.a2a import dispatch_a2a
+from a2human.backend.protocols.a2a import dispatch_a2a
 from a2human.main import app
-from a2human.domain.rules import DomainError, create_seed, publish_agent, receive_command, set_availability, submit_artifact
-from a2human.domain.schema_fields import canonical_output, describe_schema
-from a2human.domain.skill_catalog import CATALOG_IDS, skill_catalog
+from a2human.backend.domain.rules import DomainError, create_seed, publish_agent, receive_command, set_availability, submit_artifact
+from a2human.backend.domain.schema_fields import canonical_output, describe_schema
+from a2human.backend.domain.skill_catalog import CATALOG_IDS, skill_catalog
 
 PRESETS = [
-    ("hand_draw", "碳基图像生成"),
-    ("paper_think", "物理深度思考"),
-    ("human_roll", "人肉随机数"),
-    ("wetware_run", "碳基气象台"),
-    ("offline_lookup", "离线知识检索"),
-    ("human_check", "人类兼容性测试"),
-    ("open_mic", "一展歌喉"),
+    ("claim_review", "证据核验"),
+    ("translation_qa", "译文审校"),
+    ("ticket_triage", "工单分诊"),
+    ("human_check", "客服回复审校"),
+    ("paper_think", "数据复算"),
+    ("offline_lookup", "纸质资料核对"),
+    ("wetware_run", "现场天气记录"),
+    ("human_roll", "实物抽样"),
+    ("hand_draw", "流程草图"),
+    ("open_mic", "语音样录"),
 ]
-OFFICE = {
-    "translate",
-    "summarize",
-    "rewrite",
-    "proofread",
-    "brainstorm",
-    "schedule",
-    "research",
-    "coach",
-    "customer_reply",
-    "plan_trip",
-}
 
 
 def person(store, name, skills, available=True):
@@ -66,11 +57,11 @@ def result_of(response):
     return response["result"]
 
 
-def test_catalog_lists_the_carbon_presets_and_not_the_office_catalog():
+def test_catalog_exposes_bilingual_workflows():
     catalog = skill_catalog()
     assert [(item["name"], item["title"]) for item in catalog] == PRESETS
     assert CATALOG_IDS == {name for name, _title in PRESETS}
-    assert OFFICE.isdisjoint(CATALOG_IDS)
+    assert {item["category"] for item in catalog} == {"review", "verification", "media"}
     for item in catalog:
         assert 1 <= len(item["title"]) <= 32
         assert 1 <= len(item["description"]) <= 320
@@ -96,6 +87,27 @@ def test_catalog_lists_the_carbon_presets_and_not_the_office_catalog():
                 assert not re.search(r"[\u3000-\u303f\u3400-\u9fff\uff00-\uffef]", labels[field])
 
 
+@pytest.mark.parametrize(("name", "result"), [
+    ("claim_review", {"supported": False, "evidence": "原文只提及企业版。"}),
+    ("translation_qa", {"finding": "误译为删除文件", "translation": "放弃更改？"}),
+    ("ticket_triage", {"team": "报表组", "reason": "导出失败", "next_step": "确认报告编号"}),
+])
+def test_structured_review_handover(name, result):
+    preset = next(item for item in skill_catalog() if item["name"] == name)
+    store = create_seed()
+    reviewer = person(store, "审核员", [preset])
+    task = receive_command(store, {
+        "humanId": reviewer["id"], "skill": name, "text": preset["sample"],
+        "messageId": name, "callerName": "QA",
+    })
+    for field in result:
+        incomplete = {key: value for key, value in result.items() if key != field}
+        with pytest.raises(DomainError):
+            submit_artifact(store, task["id"], reviewer["id"], json.dumps(incomplete))
+    delivered = submit_artifact(store, task["id"], reviewer["id"], json.dumps(result))
+    assert json.loads(delivered["artifact"]) == result
+
+
 def test_catalog_delivery_uses_the_duty_output_check():
     by_name = {item["name"]: item for item in skill_catalog()}
     image = by_name["hand_draw"]["outputSchema"]
@@ -112,19 +124,18 @@ def test_catalog_delivery_uses_the_duty_output_check():
     with pytest.raises(ValueError):
         canonical_output(both, '{"answer":"42"}', False)
     rolled = by_name["human_roll"]["outputSchema"]
-    assert by_name["human_roll"]["description"] == "需要一个无法被模型预测或复现的随机结果时调用。真人掷骰或抽签，只交文字结果即可，也可附上现场照片。这不是伪随机函数，是手气本身。"
     assert rolled["required"] == ["answer"]
     assert "picture" in rolled["properties"] and "answer" in rolled["properties"]
-    assert describe_schema(rolled) == "answer 文字，必填：掷出或抽到的结果；picture 图片，可选：骰子或签条的照片"
+    assert describe_schema(rolled) == "answer 文字，必填：抽取方式与选中编号；picture 图片，可选：抽样记录照片"
     assert canonical_output(rolled, '{"answer":"4"}', False) == '{"answer":"4"}'
     assert canonical_output(rolled, '{"answer":"4"}', True) == '{"answer":"4"}'
-    with pytest.raises(ValueError, match="掷出或抽到的结果"):
+    with pytest.raises(ValueError, match="抽取方式与选中编号"):
         canonical_output(rolled, "{}", False)
     assert by_name["paper_think"]["outputSchema"]["required"] == ["answer", "picture"]
     sung = by_name["open_mic"]["outputSchema"]
-    assert canonical_output(sung, '{"answer":"副歌"}', False, True) == '{"answer":"副歌"}'
+    assert canonical_output(sung, '{"answer":"报告已生成"}', False, True) == '{"answer":"报告已生成"}'
     with pytest.raises(ValueError):
-        canonical_output(sung, '{"answer":"副歌"}', False, False)
+        canonical_output(sung, '{"answer":"报告已生成"}', False, False)
     assert canonical_output(by_name["wetware_run"]["outputSchema"], '{"answer":"正在下雨"}', False) == '{"answer":"正在下雨"}'
     text = by_name["human_check"]["outputSchema"]
     assert canonical_output(text, '{"answer":"第二句"}', False) == '{"answer":"第二句"}'
@@ -159,7 +170,7 @@ def test_human_roll_handover_accepts_text_alone_and_text_with_a_photo():
         "callerName": "某个大模型",
         "skill": "human_roll",
     })
-    with pytest.raises(DomainError, match="掷出或抽到的结果"):
+    with pytest.raises(DomainError, match="抽取方式与选中编号"):
         submit_artifact(store, missing["id"], human["id"], "{}")
     pictured = receive_command(store, {
         "humanId": human["id"],
@@ -185,7 +196,7 @@ def test_open_mic_accepts_text_with_a_recording_and_text_alone_is_not_enough():
     preset = next(item for item in skill_catalog() if item["name"] == "open_mic")
     human = person(store, "阿梨", [{
         "name": "open_mic",
-        "title": "一展歌喉",
+        "title": "语音样录",
         "description": preset["description"],
         "play": "open_mic",
         "inputSchema": preset["inputSchema"],
@@ -193,23 +204,23 @@ def test_open_mic_accepts_text_with_a_recording_and_text_alone_is_not_enough():
     }])
     sung = receive_command(store, {
         "humanId": human["id"],
-        "text": "唱一段副歌。",
+        "text": "朗读「报告已生成」。",
         "messageId": "mic-1",
         "callerName": "某个大模型",
         "skill": "open_mic",
     })
     webm = base64.b64encode(b"\x1a\x45\xdf\xa3" + b"\x00" * 12).decode()
     with pytest.raises(DomainError):
-        submit_artifact(store, sung["id"], human["id"], '{"answer":"副歌"}')
+        submit_artifact(store, sung["id"], human["id"], '{"answer":"报告已生成"}')
     handed = submit_artifact(
         store,
         sung["id"],
         human["id"],
-        '{"answer":"副歌"}',
+        '{"answer":"报告已生成"}',
         None,
         {"mediaType": "audio/webm", "raw": webm, "filename": "take.webm"},
     )
-    assert handed["artifact"] == '{"answer":"副歌"}'
+    assert handed["artifact"] == '{"answer":"报告已生成"}'
     assert handed["artifactAudio"]["mediaType"] == "audio/webm"
     assert handed["artifactImage"] is None
 
@@ -246,7 +257,7 @@ def test_a_custom_name_cannot_shadow_a_catalog_id():
     kept = publish_agent(store, {"name": "老周", "bio": "接活。", "skills": [{"name": "neighborhood", "description": "邻里通知写顺。"}]})
     assert kept["skills"][0]["name"] == "neighborhood"
     with pytest.raises(DomainError, match="预置技能"):
-        from a2human.domain.rules import update_agent
+        from a2human.backend.domain.rules import update_agent
 
         update_agent(store, kept["id"], {"name": "老周", "bio": "接活。", "skills": [{"name": "Paper_Think", "description": "自己起的名"}]})
 
@@ -381,7 +392,7 @@ def test_dispatch_breaks_least_open_ties_with_the_chooser(monkeypatch):
         picked["ids"] = [item["id"] for item in items]
         return items[-1]
 
-    monkeypatch.setattr("a2human.domain.dispatch.default_choose", choose)
+    monkeypatch.setattr("a2human.backend.domain.dispatch.default_choose", choose)
     sent = result_of(dispatch_a2a(
         store,
         {"kind": "dispatch"},

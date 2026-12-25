@@ -10,6 +10,10 @@ dependencies = [
   "fastapi>=0.115",
   "greenlet>=3.1",
   "gunicorn>=23.0",
+  "httpx>=0.27",
+  "langchain-core>=1.0",
+  "langchain-openai>=1.0",
+  "langgraph>=1.0",
   "redis>=5.2",
   "sqlalchemy>=2.0.36",
   "sqlmodel>=0.0.50",
@@ -18,16 +22,27 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-  "httpx>=0.27",
   "locust>=2.32",
   "pytest>=8.3",
   "pytest-asyncio>=0.24",
   "testcontainers>=4.9",
 ]
 
+[dependency-groups]
+# For isolated graph replays and tests, without installing the backend project.
+agent = [
+  "httpx>=0.27",
+  "langchain-core>=1.0",
+  "langchain-openai>=1.0",
+  "langgraph>=1.0",
+]
+
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
+
+[tool.setuptools.package-data]
+"a2human.agent" = ["terms.json"]
 
 [tool.setuptools.packages.find]
 include = ["a2human*"]

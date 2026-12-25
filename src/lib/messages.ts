@@ -121,6 +121,9 @@ export type Messages = {
   publish: {
     edit: string
     create: string
+    review: string
+    verification: string
+    media: string
     pageTitle: string
     pageLead: string
     lead: string
@@ -514,6 +517,9 @@ function bind(locale: Locale): Messages {
     publish: {
       edit: text("publish.edit"),
       create: text("publish.create"),
+      review: text("publish.review"),
+      verification: text("publish.verification"),
+      media: text("publish.media"),
       pageTitle: text("publish.pageTitle"),
       pageLead: text("publish.pageLead"),
       lead: text("publish.lead"),

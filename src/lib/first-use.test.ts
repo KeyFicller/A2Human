@@ -13,7 +13,7 @@ const HAN = /[\u4e00-\u9fff]/
 
 test("an English card shows a preset's fields in English, even when it was published in Chinese", () => {
   const preset = catalog.find((item: { name: string }) => item.name === "hand_draw")
-  const stored = { name: "hand_draw", title: "碳基图像生成", description: preset.description, inputSchema: preset.inputSchema, outputSchema: preset.outputSchema }
+  const stored = { name: "hand_draw", title: "流程草图", description: preset.description, inputSchema: preset.inputSchema, outputSchema: preset.outputSchema }
   const input = shownSkillSchema(stored, "input", "en", catalog, enUi.publish.taskLabel)
   const output = shownSkillSchema(stored, "output", "en", catalog, enUi.publish.taskLabel)
   assert.equal(input?.properties?.task && (input.properties.task as { description: string }).description, "Task description")
@@ -112,8 +112,8 @@ test("duty status uses one word pair in each language", () => {
 })
 
 test("a preset's catalog title follows the locale; a written title stays", () => {
-  assert.equal(displayTitle({ name: "hand_draw", title: "碳基图像生成" }, catalog, "en"), "Carbon image generation")
-  assert.equal(displayTitle({ name: "hand_draw", title: "Carbon image generation" }, catalog, "zh"), "碳基图像生成")
+  assert.equal(displayTitle({ name: "hand_draw", title: "流程草图" }, catalog, "en"), "Workflow sketch")
+  assert.equal(displayTitle({ name: "hand_draw", title: "Workflow sketch" }, catalog, "zh"), "流程草图")
   assert.equal(displayTitle({ name: "one_liner", title: "一句话总结" }, catalog, "en"), "一句话总结")
   assert.equal(displayTitle({ name: "customer_reply" }, catalog, "en"), "customer_reply")
 })

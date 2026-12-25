@@ -6,6 +6,7 @@ import { displayTitle, shownSkillDescription, type CatalogCopy } from "./publish
 export type { CatalogCopy } from "./publish-skills"
 
 export type CatalogSkill = {
+  category: "review" | "verification" | "media"
   name: string
   title: string
   description: string

@@ -18,7 +18,7 @@ import { api } from "@/lib/client"
 import { statusLabel } from "@/lib/format"
 import { hireIssue, statusFromState } from "@/lib/task-view"
 import { sendMessageBody } from "@/lib/hire"
-import { skillDescription, skillLabel } from "@/lib/skill-catalog"
+import { catalogText, SKILL_CATALOG, skillDescription, skillLabel } from "@/lib/skill-catalog"
 import { HIRE_FOCUS_KEY } from "@/components/agent-card"
 import { isTaskStatus } from "@/lib/task-view"
 import type { Agent } from "@/lib/types"
@@ -91,8 +91,10 @@ export default function AgentProfilePage({ id }: { id?: string }) {
   const endpoint = origin ? `${origin}/api/a2a/${agent.id}` : ""
   const directory = origin ? `${origin}/.well-known/agent-card.json` : ""
   const chosen = agent.skills.find((skill) => skill.name === skillName) || (agent.skills.length === 1 ? agent.skills[0] : undefined)
+  const preset = SKILL_CATALOG.find((item) => item.name === chosen?.name)
+  const example = preset && catalogText(preset, locale).sample
   const sampleBody = sendMessageBody({
-    text: taskText.trim() || t.profile.sample,
+    text: taskText.trim() || example || t.profile.sample,
     skill: chosen?.name,
     caller: me?.name,
     senderId: me?.id,
@@ -196,7 +198,7 @@ export default function AgentProfilePage({ id }: { id?: string }) {
             ) : null}
             <label className="block text-sm">
               {t.profile.hireTask}
-              <Textarea id="hire-task" className="mt-1.5" value={taskText} disabled={Boolean(blocked)} onChange={(event) => setTaskText(event.target.value)} />
+              <Textarea id="hire-task" placeholder={example} className="mt-1.5" value={taskText} disabled={Boolean(blocked)} onChange={(event) => setTaskText(event.target.value)} />
             </label>
             {agent.skills.length > 1 && !chosen ? <p className="text-sm text-muted-foreground">{t.profile.hireSkill}</p> : null}
             <Button type="submit" disabled={hirePending || !endpoint || Boolean(blocked)}>
